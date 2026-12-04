@@ -100,7 +100,7 @@ Since your instructor requires **12–13 Data Structures** and allows **STL**, f
 **Strict Course Rule:** JSON (`nlohmann/json`) is ONLY allowed over HTTP between React and C++. **Never save `.json`, `.csv`, or `.txt` databases on disk** (except actual `.cpp`/`.h` source files compiled by `g++`). All metadata & state rebuilds on server startup from raw binary files inside `backend/data/`.
 
 ### Every `.bin` File Starts With the 12-Byte `CFRGHeader`
-Defined in [`binary_records.hpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/PROJECT01/codeforge/backend/include/common/binary_records.hpp):
+Defined in [`binary_records.hpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/backend/include/common/binary_records.hpp):
 - Bytes `0..3`: `char magic[4]` = `'C', 'F', 'R', 'G'`
 - Bytes `4..7`: `uint32_t version` = `1`
 - Bytes `8..11`: `uint32_t record_count` = $N$ records stored after byte 12
@@ -129,7 +129,7 @@ Defined in [`binary_records.hpp`](file:///c:/Users/Abdullah%20Saeed/Documents/IT
 Notice how `dsa/` is gone, and Person A & Person B have **completely separate header folders** so you will almost never hit Git merge conflicts:
 
 ```text
-codeforge/
+Final Project/
 ├── DOCS_ARCHITECTURE_AND_SPEC.md     # This complete reference & crash course
 ├── CHECKLIST_PLAN.md                 # Step-by-step phased checklist (Person A & B)
 ├── api_contract.md                   # Shared JSON endpoint contract (Backend <-> UI)
@@ -166,8 +166,8 @@ You mentioned neither of you has used **CMake**, **cpp-httplib**, or **raw binar
 In your previous project (`Project01`), you used Visual Studio's `.vcxproj` file. The problem is `.vcxproj` **only works on Windows**, whereas your CodeForge backend has to run on a **Linux VM** (where `timeout 2s g++` exists!).
 
 **CMake** is NOT a compiler. It is a **build generator**:
-1. You write one tiny `CMakeLists.txt` listing your `.cpp` files (already created for you in [`CMakeLists.txt`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/PROJECT01/codeforge/backend/CMakeLists.txt)).
-2. Since you already have **WSL (`wsl.exe`)** installed on Windows, open your WSL Ubuntu terminal inside `codeforge/backend` (where Linux `g++`, `cmake`, and `timeout` behave **100% identically** to your Azure Tier-2 Linux VM!) and run **just two commands**:
+1. You write one tiny `CMakeLists.txt` listing your `.cpp` files (already created for you in [`CMakeLists.txt`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/backend/CMakeLists.txt)).
+2. Since you already have **WSL (`wsl.exe`)** installed on Windows, open your WSL Ubuntu terminal inside `backend/` (where Linux `g++`, `cmake`, and `timeout` behave **100% identically** to your Azure Tier-2 Linux VM!) and run **just two commands**:
 
 ```bash
 # One-time install in WSL Ubuntu if not installed yet:
@@ -251,7 +251,7 @@ Actually, **you already did half of this in `Project01`!** Remember `struct TTDB
   };
   ```
   If you write `BadUser` to `users.bin`, you save a RAM pointer like `0x7fff8120`. Next time the server restarts, reading `0x7fff8120` segfaults!
-- **GOOD (Used in [`binary_records.hpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/PROJECT01/codeforge/backend/include/common/binary_records.hpp)):**
+- **GOOD (Used in [`binary_records.hpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/backend/include/common/binary_records.hpp)):**
   ```cpp
   struct UserRecord {
       uint32_t user_id;

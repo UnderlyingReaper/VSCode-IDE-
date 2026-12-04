@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.16)
 # Think of this file as a cross-platform replacement for Visual Studio's
 # .vcxproj file. It works identically on Windows and on your Linux Azure VM!
 #
-# HOW TO BUILD (run inside codeforge/backend):
+# HOW TO BUILD (run inside backend/):
 #   1. cmake -B build          (Generates build files inside ./build)
 #   2. cmake --build build     (Compiles your C++ code into an executable)
 # ============================================================================

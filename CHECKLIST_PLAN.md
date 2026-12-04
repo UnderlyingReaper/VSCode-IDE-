@@ -2,7 +2,7 @@
 
 > **Person A (Abdullah Saeed — `BSCS25067`):** Core HTTP/Worker Engine, Editor, Directory Tree, BST IntelliSense, `#include` BFS/DFS Graphs, `g++` Compiler Sandbox & Student IDE UI  
 > **Person B (Aashir Khan — `BSCS25079`):** `"CFRG"` Binary Storage Engine, Auth/Subnet/Lockout Hash Table, Live 8-Setting `config.bin` Panel, Rate Limiter, Audit Chain, Bloom Filter Linter, Max-Heap Issues, Merge Sorter & TA Proctoring UI  
-> **Reference Docs:** [`DOCS_ARCHITECTURE_AND_SPEC.md`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/PROJECT01/codeforge/DOCS_ARCHITECTURE_AND_SPEC.md) · [`api_contract.md`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/PROJECT01/codeforge/api_contract.md) · [`binary_records.hpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/PROJECT01/codeforge/backend/include/common/binary_records.hpp)
+> **Reference Docs:** [`DOCS_ARCHITECTURE_AND_SPEC.md`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/DOCS_ARCHITECTURE_AND_SPEC.md) · [`api_contract.md`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/api_contract.md) · [`binary_records.hpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/backend/include/common/binary_records.hpp)
 
 ---
 
@@ -41,11 +41,11 @@ Your instructor allows **C++17 STL** (so `backend/include/dsa/` is removed) and 
 3. How to drop the two single-header files (`httplib.h` and `json.hpp`) into `backend/third_party/` and return your first JSON response `{"status": "alive"}` on `http://localhost:8080/api/ping`.
 
 ### Together (Person A + Person B)
-- [ ] Decide if `codeforge/` will be pushed to a **brand-new GitHub repository** (recommended so it stays separate from your old `Project01` repo!).
+- [ ] Initialize Git (`git init`) inside `Final Project` and connect it to a **brand-new GitHub repository** for Person A & Person B.
 - [ ] Open WSL Ubuntu terminal and install Linux C++ tools: `sudo apt update && sudo apt install -y build-essential cmake gdb curl`.
-- [ ] Download `httplib.h` (`yhirose/cpp-httplib`) and `json.hpp` (`nlohmann/json`) into `codeforge/backend/third_party/`.
-- [ ] Run `cmake -B build` and `cmake --build build` inside `codeforge/backend` to verify [`src/main.cpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/PROJECT01/codeforge/backend/src/main.cpp) compiles cleanly with zero errors.
-- [ ] Review [`api_contract.md`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/PROJECT01/codeforge/api_contract.md) and [`binary_records.hpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/PROJECT01/codeforge/backend/include/common/binary_records.hpp) together so both teammates agree on struct fields and JSON keys.
+- [ ] Download `httplib.h` (`yhirose/cpp-httplib`) and `json.hpp` (`nlohmann/json`) into `backend/third_party/`.
+- [ ] Run `cmake -B build` and `cmake --build build` inside `backend/` to verify [`src/main.cpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/backend/src/main.cpp) compiles cleanly with zero errors.
+- [ ] Review [`api_contract.md`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/api_contract.md) and [`binary_records.hpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/backend/include/common/binary_records.hpp) together so both teammates agree on struct fields and JSON keys.
 
 ### Phase 0 Done Check
 - [ ] `./build/codeforge_server` compiles and prints `"CodeForge C++17 Backend — Build Verified!"` on both Abdullah's and Aashir's machines.
@@ -183,10 +183,10 @@ Your instructor allows **C++17 STL** (so `backend/include/dsa/` is removed) and 
 ## Phase 5: Vibe-Coding & Connecting the React + Monaco Web IDE (Days 12–13)
 
 ### What We Learn Together First
-- How to scaffold Vite + React + Tailwind + `@monaco-editor/react` in `codeforge/frontend/`, wire 1-second `setInterval` polling cleanly without flickering Monaco's cursor, and trigger the Fullscreen Kiosk Red-Screen Lockout on `visibilitychange` / `fullscreenchange`.
+- How to scaffold Vite + React + Tailwind + `@monaco-editor/react` in `frontend/`, wire 1-second `setInterval` polling cleanly without flickering Monaco's cursor, and trigger the Fullscreen Kiosk Red-Screen Lockout on `visibilitychange` / `fullscreenchange`.
 
 ### Frontend Split (Zero Merge Conflicts!)
-- [ ] **Together:** Initialize Vite React + Tailwind + `@monaco-editor/react` in `codeforge/frontend/` and create `src/api/client.ts` strictly matching [`api_contract.md`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/PROJECT01/codeforge/api_contract.md).
+- [ ] **Together:** Initialize Vite React + Tailwind + `@monaco-editor/react` in `frontend/` and create `src/api/client.ts` strictly matching [`api_contract.md`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/api_contract.md).
 - [ ] **Person A Frontend Pages/Components (Student IDE Workspace):**
   - [ ] Nested **Directory Explorer Sidebar** (renders Pre-order tree + Post-order folder line/byte badges + Safe-Delete error toast + BFS Blast-Radius badge).
   - [ ] **Monaco Code Editor Pane** with 1-second polling for live teammate cursors/badges, **Server Undo Button** (`POST /api/undo`), and **BST Autocomplete** provider (`GET /api/autocomplete`).
