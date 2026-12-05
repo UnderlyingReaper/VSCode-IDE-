@@ -1,27 +1,31 @@
-#include <iostream>
 #include <filesystem>
+#include <iostream>
 
-// ============================================================================
-// CodeForge Backend Entry Point (Phase 0 Starter Skeleton)
-// ============================================================================
-// Notice: This starter compiles right now using ONLY the C++17 Standard Library
-// so you can test CMake immediately!
-//
-// In Phase 1, we will drop `httplib.h` and `json.hpp` into `backend/third_party/`
-// and wire up:
-//   1. Binary Storage Manager (`CFRG` 12-byte header + `.bin` files) [Person B]
-//   2. Thread-Safe Circular Request Queue + Single Worker Thread     [Person A]
-//   3. `cpp-httplib` HTTP Server Routes                              [Person A & B]
-// ============================================================================
+#include "httplib.h"
+#include "json.hpp"
+#include "core/http_routes.hpp"
+#include "core/request_queue.hpp"
+#include "core/worker_engine.hpp"
 
-int main() {
-    std::filesystem::create_directories("data");
-    std::filesystem::create_directories("workspace_files");
+int main() 
+{
+    include::core::RequestQueue queue;
+    include::core::WorkerEngine worker(queue);
+    httplib::Server server;
 
-    std::cout << "====================================================\n";
-    std::cout << "  CodeForge C++17 Backend — Build Verified!         \n";
-    std::cout << "  Data dir:      ./data                             \n";
-    std::cout << "  Workspace dir: ./workspace_files                  \n";
-    std::cout << "====================================================\n";
+    worker.registerHandler("PING", [](std::shared_ptr<include::core::RequestJob> job){
+        job->responseBox.set_value(nlohmann::json{
+            {"status", "alive"}
+        }.dump());
+    });
+
+    include::core::setupRoutes(server, queue);
+    
+    worker.start();
+    std::cout << "Bismillah...\n";
+    std::cout << "Backend listening on http://localhost:8080\n";
+    server.listen("0.0.0.0", 8080);
+
+    worker.stop();
     return 0;
 }
