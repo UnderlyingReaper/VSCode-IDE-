@@ -13,7 +13,7 @@ Your instructor allows **C++17 STL** (so `backend/include/dsa/` is removed) and 
 ### Required Core Structures (12 / 12)
 - [ ] **1. 2D Dynamic Array** (`std::vector<std::string>` `lines[row][col]`) — *Person A (Phase 2)*
 - [ ] **2. Stack** (`std::stack` Per-User Undo + Debugger Call Stack) — *Person A (Phase 2 & 3)*
-- [ ] **3. Circular Queue** (Thread-safe ring buffer + `std::mutex` + `std::condition_variable`) — *Person A (Phase 1)*
+- [x] **3. Thread-Safe Request Queue** (`std::queue` + `std::mutex` + `std::condition_variable`) — *Person A (Phase 1)*
 - [ ] **4. Tree Traversal (Pre-order & Post-order)** (N-ary Directory Tree from `files.bin`) — *Person A (Phase 2)*
 - [ ] **5. BST** (`std::set` / `std::map` `lower_bound` Live C++ Autocomplete) — *Person A (Phase 3)*
 - [ ] **6. BFS** (`std::unordered_map` graph + `std::queue` Header `#include` Blast-Radius) — *Person A (Phase 3)*
@@ -41,14 +41,14 @@ Your instructor allows **C++17 STL** (so `backend/include/dsa/` is removed) and 
 3. How to drop the two single-header files (`httplib.h` and `json.hpp`) into `backend/third_party/` and return your first JSON response `{"status": "alive"}` on `http://localhost:8080/api/ping`.
 
 ### Together (Person A + Person B)
-- [ ] Initialize Git (`git init`) inside `Final Project` and connect it to a **brand-new GitHub repository** for Person A & Person B.
-- [ ] Open WSL Ubuntu terminal and install Linux C++ tools: `sudo apt update && sudo apt install -y build-essential cmake gdb curl`.
-- [ ] Download `httplib.h` (`yhirose/cpp-httplib`) and `json.hpp` (`nlohmann/json`) into `backend/third_party/`.
-- [ ] Run `cmake -B build` and `cmake --build build` inside `backend/` to verify [`src/main.cpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/backend/src/main.cpp) compiles cleanly with zero errors.
-- [ ] Review [`api_contract.md`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/api_contract.md) and [`binary_records.hpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/backend/include/common/binary_records.hpp) together so both teammates agree on struct fields and JSON keys.
+- [x] Initialize Git (`git init`) inside `Final Project` and connect it to a **brand-new GitHub repository** for Person A & Person B.
+- [x] Open WSL Ubuntu terminal and install Linux C++ tools: `sudo apt update && sudo apt install -y build-essential cmake gdb curl`.
+- [x] Download `httplib.h` (`yhirose/cpp-httplib`) and `json.hpp` (`nlohmann/json`) into `Backend/include/third_party/` (wired in `CMakeLists.txt`).
+- [x] Run `cmake -B build` and `cmake --build build` inside `Backend/` to verify [`src/main.cpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/Backend/src/main.cpp) compiles cleanly with zero errors.
+- [ ] Review [`api_contract.md`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/api_contract.md) and [`binary_records.hpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/Backend/include/common/binary_records.hpp) together so both teammates agree on struct fields and JSON keys.
 
 ### Phase 0 Done Check
-- [ ] `./build/codeforge_server` compiles and prints `"CodeForge C++17 Backend — Build Verified!"` on both Abdullah's and Aashir's machines.
+- [x] `./build/codeforge_server` compiles and runs cleanly on Abdullah's WSL machine *(pending verification on Aashir's machine)*.
 
 ---
 
@@ -59,13 +59,13 @@ Your instructor allows **C++17 STL** (so `backend/include/dsa/` is removed) and 
 - **For Person B:** How `std::fstream` (`std::ios::binary | std::ios::in | std::ios::out`) writes the 12-byte `CFRGHeader` (`"CFRG"`, version, count) and performs **$O(1)$ byte-offset seeks** (`12 + index * sizeof(Record)`) without wiping the file.
 
 ### Person A Tasks (Abdullah — `core/`)
-- [ ] Implement **DSA #3 — Circular Queue** in `include/core/request_queue.hpp`:
-  - Fixed-capacity ring buffer (`std::vector<std::shared_ptr<RequestJob>>` with `head`, `tail`, `count`, `capacity = 1024`) protected by `std::mutex` and `std::condition_variable`.
-  - Implement `push(job)`, `pop()` (blocking wait until a job arrives or server stops), and `shutdown()`.
-- [ ] Implement the **Single Worker Loop** in `include/core/worker_engine.hpp`:
-  - Spawns one `std::thread` at server startup that loops forever popping `RequestJob`, routing `job->action` to handlers, and fulfilling `job->response_box.set_value(jsonString)`.
-- [ ] Implement **HTTP Server & CORS Middleware** in `include/core/http_routes.hpp`:
-  - Configure `httplib::Server`, handle `OPTIONS .*` CORS preflights so React never hits browser CORS errors, and wire `/api/ping` through the Circular Queue end-to-end.
+- [x] Implement **DSA #3 — Thread-Safe Request Queue** in [`include/core/request_queue.hpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/Backend/include/core/request_queue.hpp):
+  - Thread-safe STL queue (`std::queue<std::shared_ptr<RequestJob>>`) protected by `std::mutex` and `std::condition_variable`.
+  - Implemented `push(job)`, `pop()` (blocking wait until a job arrives or server stops), and `shutdown()`.
+- [x] Implement the **Single Worker Loop** in [`include/core/worker_engine.hpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/Backend/include/core/worker_engine.hpp):
+  - Spawns one `std::thread` at server startup that loops forever popping `RequestJob`, routing `job->action` to registered handlers, and fulfilling `job->responseBox.set_value(jsonString)` (with `404`/`500` JSON safety net).
+- [x] Implement **HTTP Server & CORS Middleware** in [`include/core/http_routes.hpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/Backend/include/core/http_routes.hpp) & [`src/main.cpp`](file:///c:/Users/Abdullah%20Saeed/Documents/ITU%20Work/DSA/Final%20Project/Backend/src/main.cpp):
+  - Configured `httplib::Server`, CORS default headers, `OPTIONS .*` (`204 No Content`), and wired `/api/ping` through `RequestQueue` end-to-end (`GET /api/ping` → `200 OK {"status":"alive"}` & `OPTIONS /api/ping` → `204 No Content` verified live).
 
 ### Person B Tasks (Aashir — `storage/` & `proctoring/`)
 - [ ] Implement **Generic `"CFRG"` Binary File Manager** in `include/storage/binary_manager.hpp`:
