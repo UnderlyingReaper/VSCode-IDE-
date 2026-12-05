@@ -9,20 +9,6 @@
 
 #include "core/request_queue.hpp"
 
-// ============================================================================
-// Single-Thread Worker Engine (The Chef) — Person A
-// ============================================================================
-// Unity / C# Mental Model:
-//   - `using Handler = std::function<void(std::shared_ptr<RequestJob>)>;`
-//       ~= `Action<RequestJob>` delegate
-//   - `RequestQueue& _queue`
-//       ~= Holding a reference to the queue (no copy!)
-//   - `std::unordered_map<std::string, Handler> _handlers`
-//       ~= `Dictionary<string, Action<RequestJob>>` routing table
-//   - `std::thread _workerThread`
-//       ~= `System.Threading.Thread` running `runLoop()`
-// ============================================================================
-
 namespace include::core
 {
     using Handler = std::function<void(std::shared_ptr<RequestJob>)>;
@@ -30,7 +16,7 @@ namespace include::core
     class WorkerEngine
     {
         private:
-        RequestQueue _queue;
+        RequestQueue& _queue;
         std::thread _workerThread;
         std::unordered_map<std::string, Handler> _handlers;
         bool _running = false;
@@ -49,7 +35,8 @@ namespace include::core
                     job->responseBox.set_value(nlohmann::json{
                         {"ok", false},
                         {"error", "Unknown action"}
-                    });
+                    }.dump());
+                    continue;
                 }
 
                 try
@@ -83,7 +70,7 @@ namespace include::core
             if(_running) return;
 
             _running = true;
-            _workerThread = std::thread(runLoop, this);
+            _workerThread = std::thread(&WorkerEngine::runLoop, this);
         }
 
         void stop()
@@ -96,30 +83,6 @@ namespace include::core
             if(_workerThread.joinable())
                 _workerThread.join();
         }
-    }
+    };
 
-    // TODO(Abdullah): Implement `class WorkerEngine`:
-    //   Private fields:
-    //     - RequestQueue& _queue;
-    //     - std::thread _workerThread;
-    //     - std::unordered_map<std::string, Handler> _handlers;
-    //     - bool _running = false;
-    //
-    //   Private method:
-    //     - void runLoop():
-    //         Loop forever:
-    //           1. auto job = _queue.pop();
-    //           2. if (!job) break; // shutdown() returned nullptr
-    //           3. Look up `job->action` in `_handlers`:
-    //              - If found: run `it->second(job)` inside try/catch(...)
-    //              - If NOT found: set `job->httpStatus = 404` and
-    //                `job->responseBox.set_value(nlohmann::json{{"ok", false}, {"error", "Unknown action"}}.dump())`
-    //
-    //   Public methods:
-    //     1. explicit WorkerEngine(RequestQueue& queue) : _queue(queue) {}
-    //     2. ~WorkerEngine() { stop(); }
-    //     3. void registerHandler(const std::string& action, Handler handler)
-    //     4. void start()   // If !_running: _running = true; _workerThread = std::thread(&WorkerEngine::runLoop, this);
-    //     5. void stop()    // If _running: _running = false; _queue.shutdown(); if (_workerThread.joinable()) _workerThread.join();
-
-} // namespace include::core
+}
