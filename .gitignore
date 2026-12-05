@@ -1,10 +1,11 @@
-cd ..
-cat << 'EOF' > .gitignore
+Backend/build/
 backend/build/
+build/
 .vscode/
 *.bin
 *.log
 *.idx
 *.huff
 node_modules/
-EOF
+Frontend/dist/
+frontend/dist/

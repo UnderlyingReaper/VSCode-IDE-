@@ -30,6 +30,7 @@ add_executable(codeforge_server
 # Tell the compiler where to look for #include "..." header files
 target_include_directories(codeforge_server PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/third_party
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party
 )
 
