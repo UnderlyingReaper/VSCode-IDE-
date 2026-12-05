@@ -10,56 +10,60 @@
 
 #include "json.hpp"
 
-using namespace std;
 namespace include::core
 {
     struct RequestJob
     {
-        string action;
+        std::string action;
         nlohmann::json payload = nlohmann::json::object();
-        unordered_map<std::string, string> params;
+        std::unordered_map<std::string, std::string> params;
 
         int httpStatus = 200;
-        promise<string> responseBox;
+        std::promise<std::string> responseBox;
     };
 
     class RequestQueue
     {
         private:
-        queue<shared_ptr<RequestJob>> _queue;
+        std::queue<std::shared_ptr<RequestJob>> _queue;
         bool _stopped = false;
 
-        mutex _mtx;
-        condition_variable _cv;
+        std::mutex _mtx;
+        std::condition_variable _cv;
 
         public:
-        RequestQueue() { }
+        RequestQueue() = default;
 
-        bool push(shared_ptr<RequestJob> job)
+        bool push(std::shared_ptr<RequestJob> job)
         {
-            unique_lock<mutex> lock(_mtx);
+            std::unique_lock<std::mutex> lock(_mtx);
 
-            _queue.push(job);
+            if (_stopped) return false;
+
+            _queue.push(std::move(job));
             _cv.notify_one();
+
+            return true;
         }
         
-        shared_ptr<RequestJob> pop()
+        std::shared_ptr<RequestJob> pop()
         {
-            unique_lock<mutex> lock(_mtx);
+            std::unique_lock<std::mutex> lock(_mtx);
 
             _cv.wait(lock, [this] { return !_queue.empty() || _stopped; });
 
-            if(_queue.empty() && _stopped)
-                return nullptr;
+            if (_queue.empty() && _stopped) return nullptr;
 
-            auto job = _queue.front();
+            auto job = std::move(_queue.front());
+            _queue.pop();
+
             return job;
         }
 
         void shutdown()
         {
-            unique_lock<mutex> lock(_mtx);
-            _stopped = false;
+            std::unique_lock<std::mutex> lock(_mtx);
+            _stopped = true;
             _cv.notify_all();
         }
     };
