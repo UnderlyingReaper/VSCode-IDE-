@@ -40,6 +40,7 @@ struct ConfigRecord {
     char     github_repo_slug[64];        // e.g., "owner/repo" (optional)
     char     github_pat[128];             // Optional Personal Access Token
 };
+static_assert(sizeof(ConfigRecord) == 241, "ConfigRecord must be exactly 241 bytes!");
 
 // 3. users.bin — Fixed-size Student / TA Account Record
 //    O(1) byte offset of n-th user = sizeof(CFRGHeader) + n * sizeof(UserRecord)
@@ -66,6 +67,7 @@ struct UserRecord {
     uint32_t passed_tests;         // Used for roster sorting / optional leaderboard
     uint32_t lines_committed;      // Used for roster sorting / optional leaderboard
 };
+static_assert(sizeof(UserRecord) == 162, "UserRecord must be exactly 162 bytes!");
 
 // 4. files.bin — Fixed-size Workspace File / Folder Metadata Record
 struct FileRecord {
@@ -79,6 +81,7 @@ struct FileRecord {
     uint32_t line_count;
     uint64_t updated_at_epoch;
 };
+static_assert(sizeof(FileRecord) == 282, "FileRecord must be exactly 282 bytes!");
 
 // 5. issues.bin — Local Issue / TA Proctor Alert Record (+ GitHub Sync ID)
 struct IssueRecord {
@@ -92,6 +95,7 @@ struct IssueRecord {
     char     body[256];
     uint64_t created_at_epoch;
 };
+static_assert(sizeof(IssueRecord) == 435, "IssueRecord must be exactly 435 bytes!");
 
 // 6. blacklist.bin — Banned STL / Network Tokens for Bloom Filter + Hash Check
 struct BlacklistRecord {
@@ -100,5 +104,18 @@ struct BlacklistRecord {
     char     token[64];            // e.g., "std::stack", "<sys/socket.h>", "system("
     char     reason[128];          // Message shown to student when blocked
 };
+static_assert(sizeof(BlacklistRecord) == 197, "BlacklistRecord must be exactly 197 bytes!");
+
+// 7. audit.bin — Tamper-Evident Doubly Linked List Node (390 bytes packed)
+struct AuditRecord {
+    uint32_t event_id;           // 0-based sequential index
+    uint64_t timestamp_epoch;    // Unix epoch seconds
+    char     actor[32];          // Username or "SYSTEM"
+    char     event_type[24];     // e.g., "APPROVED", "VIOLATION", "LOCKED", "UNLOCKED"
+    char     details[192];       // Human-readable context
+    char     prev_hash[65];      // 64-char hex SHA-256 of previous node + '\0'
+    char     curr_hash[65];      // 64-char hex SHA-256 of this node + '\0'
+};
+static_assert(sizeof(AuditRecord) == 390, "AuditRecord must be exactly 390 bytes!");
 
 #pragma pack(pop)

@@ -1,31 +1,128 @@
+#include <atomic>
+#include <csignal>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <memory>
+#include <string>
 
 #include "httplib.h"
 #include "json.hpp"
 #include "core/http_routes.hpp"
 #include "core/request_queue.hpp"
 #include "core/worker_engine.hpp"
+#include "proctoring/config_manager.hpp"
+#include "proctoring/session_manager.hpp"
 
-int main() 
+namespace
 {
+    std::atomic<httplib::Server*> gServer{nullptr};
+
+    void handleSignal(int)
+    {
+        httplib::Server* srv = gServer.load();
+        if (srv)
+        {
+            srv->stop();
+        }
+    }
+
+    std::filesystem::path resolveDataDir()
+    {
+        const char* envDir = std::getenv("CODEFORGE_DATA_DIR");
+        if (envDir && envDir[0] != '\0')
+        {
+            return std::filesystem::path(envDir);
+        }
+        std::error_code ec;
+        if (std::filesystem::is_directory("data", ec))
+        {
+            return std::filesystem::path("data");
+        }
+        if (std::filesystem::is_directory("Backend/data", ec))
+        {
+            return std::filesystem::path("Backend/data");
+        }
+        return std::filesystem::path("data");
+    }
+}
+
+int main()
+{
+    const std::filesystem::path dataDir = resolveDataDir();
+    std::filesystem::create_directories(dataDir);
+
+    include::proctoring::ConfigManager configManager;
+    configManager.init((dataDir / "config.bin").string());
+
+    include::proctoring::SessionManager sessionManager;
+    sessionManager.init((dataDir / "users.bin").string());
+
     include::core::RequestQueue queue;
     include::core::WorkerEngine worker(queue);
     httplib::Server server;
 
-    worker.registerHandler("PING", [](std::shared_ptr<include::core::RequestJob> job){
-        job->responseBox.set_value(nlohmann::json{
-            {"status", "alive"}
-        }.dump());
+    worker.registerHandler("PING", [](std::shared_ptr<include::core::RequestJob> job) {
+        include::core::replyJson(job, 200, nlohmann::json{{"status", "alive"}});
+    });
+
+    worker.registerHandler("AUTH_REGISTER", [&](std::shared_ptr<include::core::RequestJob> job) {
+        sessionManager.handleRegister(job, configManager.get());
+    });
+
+    worker.registerHandler("AUTH_LOGIN", [&](std::shared_ptr<include::core::RequestJob> job) {
+        sessionManager.handleLogin(job, configManager.get());
+    });
+
+    worker.registerHandler("AUTH_LOGOUT", [&](std::shared_ptr<include::core::RequestJob> job) {
+        sessionManager.handleLogout(job);
+    });
+
+    worker.registerHandler("AUTH_ME", [&](std::shared_ptr<include::core::RequestJob> job) {
+        sessionManager.handleMe(job, configManager);
+    });
+
+    worker.registerHandler("ADMIN_CONFIG_GET", [&](std::shared_ptr<include::core::RequestJob> job) {
+        if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::ADMIN_ONLY))
+        {
+            return;
+        }
+        include::core::replyJson(job, 200, nlohmann::json{
+            {"ok", true},
+            {"config", configManager.toPublicJson()}
+        });
+    });
+
+    worker.registerHandler("ADMIN_CONFIG_PUT", [&](std::shared_ptr<include::core::RequestJob> job) {
+        if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::ADMIN_ONLY))
+        {
+            return;
+        }
+        std::string errMsg;
+        if (!configManager.applyUpdate(job->payload, errMsg))
+        {
+            include::core::replyError(job, 400, "VALIDATION_ERROR", errMsg);
+            return;
+        }
+        include::core::replyJson(job, 200, nlohmann::json{
+            {"ok", true},
+            {"config", configManager.toPublicJson()}
+        });
     });
 
     include::core::setupRoutes(server, queue);
-    
+
+    gServer.store(&server);
+    std::signal(SIGINT, handleSignal);
+    std::signal(SIGTERM, handleSignal);
+
     worker.start();
     std::cout << "Bismillah...\n";
+    std::cout << "Data directory: " << std::filesystem::weakly_canonical(dataDir).string() << "\n";
     std::cout << "Backend listening on http://localhost:8080\n";
     server.listen("0.0.0.0", 8080);
 
+    gServer.store(nullptr);
     worker.stop();
     return 0;
 }

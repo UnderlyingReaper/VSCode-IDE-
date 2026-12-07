@@ -10,8 +10,8 @@
 
 | Phase | Milestone Focus | Primary Owners | Status |
 | :---: | :--- | :---: | :--- |
-| **Phase 0** | Repo Setup, CMake/WSL Toolchain & `docs/` Spec Suite | A + B | **Mostly Complete** *(pending Aashir WSL verify & spec review)* |
-| **Phase 1** | Single-Worker HTTP Pipeline, `"CFRG"` Binary I/O, Config & Core Auth | A + B | **In Progress** *(Person A core pipeline wired; hardening + Person B pending)* |
+| **Phase 0** | Repo Setup, CMake/WSL Toolchain & `docs/` Spec Suite | A + B | **Mostly Complete** *(both machines verified; joint spec review pending)* |
+| **Phase 1** | Single-Worker HTTP Pipeline, `"CFRG"` Binary I/O, Config & Core Auth | A + B | **Complete** |
 | **Phase 2** | 2D Buffer, Undo Stack, N-ary Directory Tree, Lockout & Audit Chain | A + B | Not Started |
 | **Phase 3** | Bloom Filter Linter, Sandboxed `g++`, BST IntelliSense & `#include` Graphs | A + B | Not Started |
 | **Phase 4** | Max-Heap Issues, GitHub Sync, Merge Sort, Scoreboard & Bot Load | B + A | Not Started |
@@ -33,7 +33,7 @@ Your instructor allows **C++17 STL** (so `Backend/include/dsa/` is removed) and 
 - [ ] **5. BST** (`std::set` / `std::map` `lower_bound` Live C++ Autocomplete) — *Person A (Phase 3)*
 - [ ] **6. BFS** (`std::unordered_map` graph + `std::queue` Header `#include` Blast-Radius) — *Person A (Phase 3)*
 - [ ] **7. DFS** (`std::unordered_map` graph + `std::stack` Circular `#include` & Safe-Delete Guard) — *Person A (Phase 3)*
-- [ ] **8. Hash Table** (`std::unordered_map` Auth Sessions, Screen-Lock, Live Cursors, Rate Limiter & Watch Window) — *Person B (Phase 1 & 2)*
+- [ ] **8. Hash Table** (`std::unordered_map` Auth Sessions, Screen-Lock, Live Cursors, Rate Limiter & Watch Window) — *Person B (Phase 1 Auth/Rate-Limit Done; Phase 2 Lockout/Cursors Pending)*
 - [ ] **9. Doubly Linked List** (`std::list` Tamper-Evident Commit & Proctor Audit Chain with Rolling Hash) — *Person B (Phase 2)*
 - [ ] **10. Max-Heap** (`std::priority_queue` Issues & TA Proctor Alert Triage `1–100` severity) — *Person B (Phase 4)*
 - [ ] **11. Merge Sort** (`mergeSort()` template / `std::stable_sort` for TA Roster & File Explorer) — *Person B (Phase 4)*
@@ -60,7 +60,7 @@ Your instructor allows **C++17 STL** (so `Backend/include/dsa/` is removed) and 
 
 ### Phase 0 Done Check
 - [x] `./build/codeforge_server` compiles and runs cleanly on Abdullah's WSL machine.
-- [ ] `./build/codeforge_server` compiles and runs cleanly on Aashir's Linux/WSL machine.
+- [x] `./build/codeforge_server` compiles and runs cleanly on Aashir's Linux/WSL machine.
 
 ---
 
@@ -74,30 +74,30 @@ Your instructor allows **C++17 STL** (so `Backend/include/dsa/` is removed) and 
   - Spawns one `std::thread` at startup popping `RequestJob`, routing `job->action` to registered handlers, and fulfilling `job->responseBox.set_value(jsonString)` with `404`/`500` JSON safety nets.
 - [x] Implement **HTTP Server & CORS Middleware** in [`Backend/include/core/http_routes.hpp`](../Backend/include/core/http_routes.hpp) & [`Backend/src/main.cpp`](../Backend/src/main.cpp):
   - Configured `httplib::Server`, CORS default headers, `OPTIONS .*` (`204 No Content`), and wired `GET /api/ping` -> `200 OK {"status":"alive"}`.
-- [ ] **Phase 1 Core Extensions & Hardening (Audit Findings):**
-  - [ ] Extend `RequestJob` (`request_queue.hpp`) and `dispatchToWorker` (`http_routes.hpp`) with `httpMethod`, `clientIp` (`req.remote_addr`), `authToken` (parsed from `Authorization: Bearer <token>` or `X-Session-Token`), `pathParams` (`:id` captures), and `bool responded = false`.
-  - [ ] Harden `WorkerEngine::runLoop()` (`worker_engine.hpp`) with a `responded` guard + `catch(...)` so a handler exception after setting `responseBox` never throws `std::future_error` and crashes the worker thread.
-  - [ ] Add `server.set_payload_max_length(1024 * 1024)` (1 MB) in `http_routes.hpp` and optionally cap `RequestQueue` depth (e.g., `512` jobs -> `503 SERVER_BUSY`).
-  - [ ] Add packed 390-byte `AuditRecord` struct (with `static_assert(sizeof(AuditRecord) == 390)`) to [`Backend/include/common/binary_records.hpp`](../Backend/include/common/binary_records.hpp).
+- [x] **Phase 1 Core Extensions & Hardening (Audit Findings):**
+  - [x] Extend `RequestJob` (`request_queue.hpp`) and `dispatchToWorker` (`http_routes.hpp`) with `httpMethod`, `clientIp` (`req.remote_addr`), `authToken` (parsed from `Authorization: Bearer <token>` or `X-Session-Token`), `pathParams` (`:id` captures), and `bool responded = false`.
+  - [x] Harden `WorkerEngine::runLoop()` (`worker_engine.hpp`) with a `responded` guard + `catch(...)` so a handler exception after setting `responseBox` never throws `std::future_error` and crashes the worker thread.
+  - [x] Add `server.set_payload_max_length(1024 * 1024)` (1 MB) in `http_routes.hpp` and optionally cap `RequestQueue` depth (e.g., `512` jobs -> `503 SERVER_BUSY`).
+  - [x] Add packed 390-byte `AuditRecord` struct (with `static_assert(sizeof(AuditRecord) == 390)`) to [`Backend/include/common/binary_records.hpp`](../Backend/include/common/binary_records.hpp).
 
 ### Person B Tasks (Aashir — `Backend/include/storage/` & `proctoring/`)
-- [ ] Implement **Generic `"CFRG"` Binary File Manager** in `Backend/include/storage/binary_manager.hpp` (`namespace include::storage`):
+- [x] Implement **Generic `"CFRG"` Binary File Manager** in [`Backend/include/storage/binary_manager.hpp`](../Backend/include/storage/binary_manager.hpp) (`namespace include::storage`):
   - `initOrLoadHeader(path)`: Creates `CFRGHeader{"CFRG", 1, 0}` if missing, or validates magic bytes `"CFRG"` on startup.
   - `appendRecord<T>(path, record)`: Appends record and increments `header.record_count` at byte 8 (`std::ios::binary | std::ios::in | std::ios::out`).
   - `readRecordAt<T>(path, index)` & `updateRecordAt<T>(path, index, record)`: Seeks directly to `12 + index * sizeof(T)` in **$O(1)$**.
   - `readAllRecords<T>(path)` & `copyFixedString(...)` safe null-terminated buffer helper.
-- [ ] Implement **Live Config Manager (`Backend/data/config.bin`)** in `Backend/include/proctoring/config_manager.hpp`:
+- [x] Implement **Live Config Manager (`Backend/data/config.bin`)** in [`Backend/include/proctoring/config_manager.hpp`](../Backend/include/proctoring/config_manager.hpp):
   - Persists all **8 Live Control Panel Settings** + `allowed_subnet_prefix`, `github_repo_slug`, `github_pat`.
   - Implement `GET /admin/config` (masks `github_pat` via `has_github_pat: bool`) and `PUT /admin/config`.
-- [ ] Implement **DSA #8 — Auth, Lockout & Rate-Limit Hash Table (`Backend/data/users.bin`)** in `Backend/include/proctoring/session_manager.hpp`:
+- [x] Implement **DSA #8 — Auth, Lockout & Rate-Limit Hash Table (`Backend/data/users.bin`)** in [`Backend/include/proctoring/session_manager.hpp`](../Backend/include/proctoring/session_manager.hpp):
   - Seed default TA/Admin account (`admin`, password from `CODEFORGE_ADMIN_PASSWORD` or `"admin123"`) on first boot with salted SHA-256 hash.
   - Force `role = ROLE_STUDENT` unconditionally on `POST /api/auth/register` (ignore client `role` field).
   - Use `std::unordered_map<std::string, ActiveSession>` for $O(1)$ CSPRNG bearer token lookup (`tok_...`), `std::unordered_map<std::string, uint32_t>` for `username -> user_id`, and mutating/compute-scoped rate limiting (`max_edits_per_window` per `rate_limit_window_sec`, exempting `1s` read/cursor polls).
   - Implement `POST /api/auth/register`, `POST /api/auth/login` (normalizes `::ffff:` IPv4-mapped IPv6, enforces `allowed_subnet_prefix`, binds `bound_ip`, sets `PENDING_APPROVAL` when `require_admin_approval` is true), `POST /api/auth/logout`, and `GET /api/auth/me`.
 
 ### Phase 1 Integration & Verification Check
-- [ ] Register a student via `curl` (confirming `"role":"admin"` in payload still creates `"role":"student"`), restart `codeforge_server`, and verify the student persists in `Backend/data/users.bin` with `"CFRG"` as the first 4 bytes (`xxd Backend/data/users.bin | head`).
-- [ ] Set `max_edits_per_window` to `3` via `PUT /admin/config`, verify the 4th rapid mutating call returns `429 RATE_LIMITED`, and verify `GET /api/auth/me` polling remains exempt.
+- [x] Register a student via `curl` (confirming `"role":"admin"` in payload still creates `"role":"student"`), restart `codeforge_server`, and verify the student persists in `Backend/data/users.bin` with `"CFRG"` as the first 4 bytes (`xxd Backend/data/users.bin | head`).
+- [x] Set `max_edits_per_window` to `3` via `PUT /admin/config`, verify the 4th rapid mutating call returns `429 RATE_LIMITED`, and verify `GET /api/auth/me` polling remains exempt.
 
 ---
 

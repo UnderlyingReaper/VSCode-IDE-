@@ -31,25 +31,25 @@ namespace include::core
                 auto it = _handlers.find(job->action);
                 if(it == _handlers.end())
                 {
-                    job->httpStatus = 404;
-                    job->responseBox.set_value(nlohmann::json{
-                        {"ok", false},
-                        {"error", "Unknown action"}
-                    }.dump());
+                    replyError(job, 404, "NOT_FOUND", "Unknown action");
                     continue;
                 }
 
                 try
                 {
                     it->second(job);
+                    if(!job->responded)
+                    {
+                        replyError(job, 500, "INTERNAL_ERROR", "Handler did not produce a response");
+                    }
                 }
                 catch(const std::exception& e)
                 {
-                    job->httpStatus = 500;
-                    job->responseBox.set_value(nlohmann::json{
-                        {"ok", false},
-                        {"error", e.what()}
-                    }.dump());
+                    replyError(job, 500, "INTERNAL_ERROR", e.what());
+                }
+                catch(...)
+                {
+                    replyError(job, 500, "INTERNAL_ERROR", "Unexpected internal error");
                 }
             }
         }

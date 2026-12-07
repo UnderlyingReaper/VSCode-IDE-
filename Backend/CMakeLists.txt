@@ -42,3 +42,20 @@ if(WIN32)
     target_link_libraries(codeforge_server PRIVATE ws2_32 crypt32)
     target_compile_definitions(codeforge_server PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX)
 endif()
+
+add_executable(test_phase1_storage_auth
+    tests/test_phase1_storage_auth.cpp
+)
+
+target_include_directories(test_phase1_storage_auth PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/third_party
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party
+)
+
+target_link_libraries(test_phase1_storage_auth PRIVATE Threads::Threads)
+
+if(WIN32)
+    target_link_libraries(test_phase1_storage_auth PRIVATE ws2_32 crypt32)
+    target_compile_definitions(test_phase1_storage_auth PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX)
+endif()
