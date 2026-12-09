@@ -42,16 +42,56 @@ namespace include::editor
             );
         }
 
+        static std::pair<uint32_t, uint32_t> measureContent(const std::string& content)
+        {
+            const uint32_t bytes = static_cast<uint32_t>(content.size());
+            if (content.empty()) return {0, 0};
+            const uint32_t newlines = static_cast<uint32_t>(std::count(content.begin(), content.end(), '\n'));
+            const uint32_t lines = (content.back() == '\n') ? newlines : newlines + 1;
+            return {bytes, lines};
+        }
+
         static std::pair<uint32_t, uint32_t> measureFile(const std::filesystem::path& p)
         {
             std::ifstream in(p, std::ios::binary);
             if(!in.is_open()) return {0, 0};
 
             std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-            uint32_t bytes = static_cast<uint32_t>(content.size());
-            uint32_t lines = content.empty() ? 0 : 1 + static_cast<uint32_t>(std::count(content.begin(), content.end(), '\n'));
+            return measureContent(content);
+        }
 
-            return {bytes, lines};
+        static bool isValidSegmentName(const std::string& name)
+        {
+            if (name.empty() || name.size() > 60 || name == "." || name == "..")
+                return false;
+            for (unsigned char ch : name)
+            {
+                const bool ok = std::isalnum(ch) || ch == '_' || ch == '.' || ch == '-';
+                if (!ok) return false;
+            }
+            return true;
+        }
+
+        static bool hasAllowedSourceExtension(const std::string& name)
+        {
+            std::string ext = std::filesystem::path(name).extension().string();
+            for (char& ch : ext)
+                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            return ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".h" || ext == ".hpp";
+        }
+
+        bool isPathInsideWorkspace(const std::filesystem::path& targetPath) const
+        {
+            std::error_code ec1, ec2;
+            const std::filesystem::path base = std::filesystem::weakly_canonical(_workSpaceDir, ec1);
+            const std::filesystem::path target = std::filesystem::weakly_canonical(targetPath, ec2);
+            if (ec1 || ec2) return false;
+
+            const std::string baseStr = base.generic_string();
+            const std::string targetStr = target.generic_string();
+            if (baseStr.empty() || targetStr == baseStr) return false;
+            if (targetStr.rfind(baseStr, 0) != 0) return false;
+            return baseStr.back() == '/' || targetStr[baseStr.size()] == '/';
         }
 
         void seedDefaults()
@@ -177,6 +217,15 @@ namespace include::editor
         }
 
         public:
+        struct CreateResult
+        {
+            bool ok = false;
+            int httpStatus = 200;
+            std::string errorCode;
+            std::string errorMessage;
+            nlohmann::json fileJson = nlohmann::json::object();
+        };
+
         void init(const std::string& filesBinPath, const std::string& workspaceDir)
         {
             _filesBinPath = filesBinPath;
@@ -203,6 +252,190 @@ namespace include::editor
         }
 
         const std::vector<FileRecord>& getAllRecords() const { return _records; }
+
+        const std::string& workspaceDir() const { return _workSpaceDir; }
+
+        std::filesystem::path resolveFilePath(uint32_t fileId) const
+        {
+            const FileRecord* rec = findRecord(fileId);
+            if (!rec || rec->is_folder != 0) return {};
+            const std::string rel = storage::readFixedString(rec->disk_rel_path, sizeof(rec->disk_rel_path));
+            if (rel.empty()) return {};
+            return std::filesystem::path(_workSpaceDir) / rel;
+        }
+
+        CreateResult createEntry(int32_t parentId,
+                                 const std::string& name,
+                                 bool isFolder,
+                                 const std::string& initialContent)
+        {
+            CreateResult res;
+
+            if (!isValidSegmentName(name))
+            {
+                res.httpStatus = 400;
+                res.errorCode = "VALIDATION_ERROR";
+                res.errorMessage = "Invalid file or folder name";
+                return res;
+            }
+
+            if (!isFolder && !hasAllowedSourceExtension(name))
+            {
+                res.httpStatus = 400;
+                res.errorCode = "VALIDATION_ERROR";
+                res.errorMessage = "Only .cpp, .cc, .cxx, .h, .hpp files are allowed";
+                return res;
+            }
+
+            if (parentId < 0)
+            {
+                res.httpStatus = 404;
+                res.errorCode = "NOT_FOUND";
+                res.errorMessage = "Parent folder not found";
+                return res;
+            }
+
+            const FileRecord* parent = findRecord(static_cast<uint32_t>(parentId));
+            if (!parent)
+            {
+                res.httpStatus = 404;
+                res.errorCode = "NOT_FOUND";
+                res.errorMessage = "Parent folder not found";
+                return res;
+            }
+
+            if (parent->is_folder == 0)
+            {
+                res.httpStatus = 400;
+                res.errorCode = "VALIDATION_ERROR";
+                res.errorMessage = "Parent must be a folder";
+                return res;
+            }
+
+            for (const auto& existing : _records)
+            {
+                if (existing.is_deleted == 0 &&
+                    existing.parent_id == parentId &&
+                    storage::readFixedString(existing.name, sizeof(existing.name)) == name)
+                {
+                    res.httpStatus = 409;
+                    res.errorCode = "CONFLICT";
+                    res.errorMessage = "An entry with that name already exists in this folder";
+                    return res;
+                }
+            }
+
+            const std::string parentRel =
+                storage::readFixedString(parent->disk_rel_path, sizeof(parent->disk_rel_path));
+            const std::string relPath = parentRel.empty() ? name : (parentRel + "/" + name);
+            if (relPath.size() >= sizeof(FileRecord::disk_rel_path))
+            {
+                res.httpStatus = 400;
+                res.errorCode = "VALIDATION_ERROR";
+                res.errorMessage = "Relative path exceeds maximum length";
+                return res;
+            }
+
+            const std::filesystem::path fullPath = std::filesystem::path(_workSpaceDir) / relPath;
+            if (!isPathInsideWorkspace(fullPath))
+            {
+                res.httpStatus = 400;
+                res.errorCode = "VALIDATION_ERROR";
+                res.errorMessage = "Target path escapes workspace";
+                return res;
+            }
+
+            std::error_code ec;
+            if (isFolder)
+            {
+                std::filesystem::create_directories(fullPath, ec);
+                if (ec)
+                {
+                    res.httpStatus = 500;
+                    res.errorCode = "INTERNAL_ERROR";
+                    res.errorMessage = "Failed to create directory on disk";
+                    return res;
+                }
+            }
+            else
+            {
+                if (fullPath.has_parent_path())
+                {
+                    std::filesystem::create_directories(fullPath.parent_path(), ec);
+                }
+                std::ofstream out(fullPath, std::ios::binary | std::ios::trunc);
+                if (!out.is_open())
+                {
+                    res.httpStatus = 500;
+                    res.errorCode = "INTERNAL_ERROR";
+                    res.errorMessage = "Failed to create file on disk";
+                    return res;
+                }
+                if (!initialContent.empty())
+                {
+                    out.write(initialContent.data(), static_cast<std::streamsize>(initialContent.size()));
+                }
+                out.flush();
+                if (!out.good())
+                {
+                    res.httpStatus = 500;
+                    res.errorCode = "INTERNAL_ERROR";
+                    res.errorMessage = "Failed to write initial content";
+                    return res;
+                }
+            }
+
+            const auto [bytes, lines] = isFolder
+                ? std::pair<uint32_t, uint32_t>{0, 0}
+                : measureContent(initialContent);
+
+            FileRecord rec{};
+            rec.file_id = static_cast<uint32_t>(_records.size());
+            rec.parent_id = parentId;
+            rec.is_folder = isFolder ? 1 : 0;
+            rec.is_deleted = 0;
+            storage::copyFixedString(rec.name, sizeof(rec.name), name);
+            storage::copyFixedString(rec.disk_rel_path, sizeof(rec.disk_rel_path), relPath);
+            rec.size_bytes = bytes;
+            rec.line_count = lines;
+            rec.updated_at_epoch = nowEpoch();
+
+            storage::appendRecord<FileRecord>(_filesBinPath, rec);
+            _records.push_back(rec);
+            rebuildTree();
+
+            const uint32_t newId = rec.file_id;
+            const int32_t newParentId = rec.parent_id;
+            res.ok = true;
+            res.httpStatus = 201;
+            res.fileJson = nlohmann::json{
+                {"file_id", newId},
+                {"parent_id", newParentId},
+                {"name", name},
+                {"is_folder", isFolder},
+                {"disk_rel_path", relPath},
+                {"total_lines", lines},
+                {"total_bytes", bytes}
+            };
+            return res;
+        }
+
+        bool updateFileStats(uint32_t fileId, uint32_t lineCount, uint32_t sizeBytes)
+        {
+            if (fileId >= _records.size()) return false;
+            FileRecord& rec = _records[fileId];
+            if (rec.is_deleted != 0 || rec.is_folder != 0) return false;
+
+            rec.line_count = lineCount;
+            rec.size_bytes = sizeBytes;
+            rec.updated_at_epoch = nowEpoch();
+
+            if (!storage::updateRecordAt<FileRecord>(_filesBinPath, fileId, rec))
+                return false;
+
+            rebuildTree();
+            return true;
+        }
 
     };
 }

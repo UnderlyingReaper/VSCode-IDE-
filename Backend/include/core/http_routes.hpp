@@ -162,5 +162,13 @@ namespace include::core
         server.Put("/admin/config", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "ADMIN_CONFIG_PUT", req, res);
         });
+
+        // Phase 2 Workspace Explorer (Person A)
+        server.Get("/api/files/tree", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "FILES_TREE", req, res);
+        });
+        server.Post("/api/files/create", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "FILES_CREATE", req, res);
+        });
     }
 }

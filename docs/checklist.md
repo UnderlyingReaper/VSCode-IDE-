@@ -12,7 +12,7 @@
 | :---: | :--- | :---: | :--- |
 | **Phase 0** | Repo Setup, CMake/WSL Toolchain & `docs/` Spec Suite | A + B | **Mostly Complete** *(both machines verified; joint spec review pending)* |
 | **Phase 1** | Single-Worker HTTP Pipeline, `"CFRG"` Binary I/O, Config & Core Auth | A + B | **Complete** |
-| **Phase 2** | 2D Buffer, Undo Stack, N-ary Directory Tree, Lockout & Audit Chain | A + B | Not Started |
+| **Phase 2** | 2D Buffer, Undo Stack, N-ary Directory Tree, Lockout & Audit Chain | A + B | **In Progress** *(Person A Day 1 DirectoryTree Complete)* |
 | **Phase 3** | Bloom Filter Linter, Sandboxed `g++`, BST IntelliSense & `#include` Graphs | A + B | Not Started |
 | **Phase 4** | Max-Heap Issues, GitHub Sync, Merge Sort, Scoreboard & Bot Load | B + A | Not Started |
 | **Phase 5** | React + TypeScript + Tailwind + Monaco Web IDE (`Frontend/`) | A + B | Not Started |
@@ -29,7 +29,7 @@ Your instructor allows **C++17 STL** (so `Backend/include/dsa/` is removed) and 
 - [ ] **1. 2D Dynamic Array** (`std::vector<std::string>` `lines[row][col]`) — *Person A (Phase 2)*
 - [ ] **2. Stack** (`std::stack` Per-User Undo + Debugger Call Stack) — *Person A (Phase 2 & 3)*
 - [x] **3. Thread-Safe Request Queue** (`std::queue` + `std::mutex` + `std::condition_variable`) — *Person A (Phase 1)*
-- [ ] **4. Tree Traversal (Pre-order & Post-order)** (N-ary Directory Tree from `files.bin`) — *Person A (Phase 2)*
+- [x] **4. Tree Traversal (Pre-order & Post-order)** (N-ary Directory Tree from `files.bin`) — *Person A (Phase 2)*
 - [ ] **5. BST** (`std::set` / `std::map` `lower_bound` Live C++ Autocomplete) — *Person A (Phase 3)*
 - [ ] **6. BFS** (`std::unordered_map` graph + `std::queue` Header `#include` Blast-Radius) — *Person A (Phase 3)*
 - [ ] **7. DFS** (`std::unordered_map` graph + `std::stack` Circular `#include` & Safe-Delete Guard) — *Person A (Phase 3)*
@@ -108,11 +108,11 @@ Your instructor allows **C++17 STL** (so `Backend/include/dsa/` is removed) and 
   - Store each open file's lines in `std::vector<std::string>` (`lines[row][col]` $O(1)$ coordinate lookup), increment `version`, and flush edits to `Backend/workspace_files/<rel_path>`.
   - Maintain `std::unordered_map<std::string, std::stack<EditDelta>>` so `POST /api/undo` pops only the requesting user's latest edit on `file_id` in **$O(1)$**.
   - Wire `GET /api/editor/state`, `POST /api/edit` (`REPLACE_FILE_LINES`, `SET_LINE`, `INSERT_LINE`, `DELETE_LINE`), and `POST /api/undo`.
-- [ ] Implement **DSA #4 — N-ary Directory Tree (Pre-order & Post-order)** in `Backend/include/editor/directory_tree.hpp`:
+- [x] Implement **DSA #4 — N-ary Directory Tree (Pre-order & Post-order)** in [`Backend/include/editor/directory_tree.hpp`](../Backend/include/editor/directory_tree.hpp):
   - Rebuild folder/file hierarchy from `Backend/data/files.bin` on startup (seeding root `workspace` + `hello.cpp` if empty).
-  - Write explicit **Post-order traversal** (`postOrderComputeTotals`) summing child `size_bytes` and `line_count` into parent folders.
-  - Write explicit **Pre-order traversal** (`preOrderToJson`) serializing `GET /api/files/tree`.
-  - Implement strict filename allowlist + `std::filesystem::weakly_canonical` traversal guard inside `POST /api/files/create`.
+  - Explicit **Post-order traversal** (`postOrderComputeTotals`) summing child `size_bytes` and `line_count` into parent folders.
+  - Explicit **Pre-order traversal** (`preOrderToJson`) serializing `GET /api/files/tree`.
+  - Strict filename/extension allowlist + `std::filesystem::weakly_canonical` traversal guard inside `POST /api/files/create` (`SEC-03`, `409 CONFLICT`, and `files.bin` reboot persistence verified live).
 
 ### Person B Tasks (Aashir — `Backend/include/proctoring/` & `storage/`)
 - [ ] Wire `files.bin` persistence helpers so creating/editing/deleting files updates `FileRecord` in `Backend/data/files.bin` via $O(1)$ `updateRecordAt` / `appendRecord`.
