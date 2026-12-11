@@ -1,10 +1,12 @@
 #include <atomic>
+#include <cctype>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 #include "httplib.h"
@@ -13,6 +15,7 @@
 #include "core/request_queue.hpp"
 #include "core/worker_engine.hpp"
 #include "editor/directory_tree.hpp"
+#include "editor/editor_buffer.hpp"
 #include "proctoring/config_manager.hpp"
 #include "proctoring/session_manager.hpp"
 
@@ -66,6 +69,43 @@ namespace
         }
         return std::filesystem::path("workspace_files");
     }
+
+    bool parseUint32String(const std::string& raw, uint32_t& out)
+    {
+        if (raw.empty()) return false;
+        for (unsigned char ch : raw)
+        {
+            if (!std::isdigit(ch)) return false;
+        }
+        try
+        {
+            const unsigned long long val = std::stoull(raw);
+            if (val > std::numeric_limits<uint32_t>::max()) return false;
+            out = static_cast<uint32_t>(val);
+            return true;
+        }
+        catch (const std::exception&)
+        {
+            return false;
+        }
+    }
+
+    bool parsePayloadFileId(const nlohmann::json& payload, uint32_t& out)
+    {
+        if (!payload.is_object() ||
+            !payload.contains("file_id") ||
+            !payload.at("file_id").is_number_integer())
+        {
+            return false;
+        }
+        const int64_t val = payload.at("file_id").get<int64_t>();
+        if (val < 0 || val > static_cast<int64_t>(std::numeric_limits<uint32_t>::max()))
+        {
+            return false;
+        }
+        out = static_cast<uint32_t>(val);
+        return true;
+    }
 }
 
 int main()
@@ -84,6 +124,9 @@ int main()
 
     include::editor::DirectoryTree directoryTree;
     directoryTree.init((dataDir / "files.bin").string(), workspaceDir.string());
+
+    include::editor::EditorBufferManager editorManager;
+    editorManager.initFromTree(directoryTree);
 
     include::core::RequestQueue queue;
     include::core::WorkerEngine worker(queue);
@@ -208,6 +251,71 @@ int main()
             {"ok", true},
             {"file", result.fileJson}
         });
+    });
+
+    worker.registerHandler("EDITOR_STATE", [&](std::shared_ptr<include::core::RequestJob> job) {
+        if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::APPROVED_READ))
+        {
+            return;
+        }
+        auto it = job->params.find("file_id");
+        uint32_t fileId = 0;
+        if (it == job->params.end() || !parseUint32String(it->second, fileId))
+        {
+            include::core::replyError(job, 400, "VALIDATION_ERROR", "Query parameter 'file_id' (uint32) is required");
+            return;
+        }
+        const auto result = editorManager.getState(fileId, directoryTree);
+        if (!result.ok)
+        {
+            include::core::replyError(job, result.httpStatus, result.errorCode, result.errorMessage);
+            return;
+        }
+        include::core::replyJson(job, 200, result.data);
+    });
+
+    worker.registerHandler("EDITOR_EDIT", [&](std::shared_ptr<include::core::RequestJob> job) {
+        UserRecord* user = nullptr;
+        if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::APPROVED_MUTATE, &user))
+        {
+            return;
+        }
+        uint32_t fileId = 0;
+        if (!parsePayloadFileId(job->payload, fileId))
+        {
+            include::core::replyError(job, 400, "VALIDATION_ERROR", "Field 'file_id' (uint32) is required");
+            return;
+        }
+        const std::string username = include::storage::readFixedString(user->username, sizeof(user->username));
+        const auto result = editorManager.applyEdit(fileId, username, job->payload, directoryTree);
+        if (!result.ok)
+        {
+            include::core::replyError(job, result.httpStatus, result.errorCode, result.errorMessage);
+            return;
+        }
+        include::core::replyJson(job, 200, result.data);
+    });
+
+    worker.registerHandler("EDITOR_UNDO", [&](std::shared_ptr<include::core::RequestJob> job) {
+        UserRecord* user = nullptr;
+        if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::APPROVED_MUTATE, &user))
+        {
+            return;
+        }
+        uint32_t fileId = 0;
+        if (!parsePayloadFileId(job->payload, fileId))
+        {
+            include::core::replyError(job, 400, "VALIDATION_ERROR", "Field 'file_id' (uint32) is required");
+            return;
+        }
+        const std::string username = include::storage::readFixedString(user->username, sizeof(user->username));
+        const auto result = editorManager.undoLastEdit(fileId, username, directoryTree);
+        if (!result.ok)
+        {
+            include::core::replyError(job, result.httpStatus, result.errorCode, result.errorMessage);
+            return;
+        }
+        include::core::replyJson(job, 200, result.data);
     });
 
     include::core::setupRoutes(server, queue);

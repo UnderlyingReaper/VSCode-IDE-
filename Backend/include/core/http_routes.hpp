@@ -163,12 +163,21 @@ namespace include::core
             dispatchToWorker(queue, "ADMIN_CONFIG_PUT", req, res);
         });
 
-        // Phase 2 Workspace Explorer (Person A)
+        // Phase 2 Workspace Explorer & Multi-User Editor (Person A)
         server.Get("/api/files/tree", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "FILES_TREE", req, res);
         });
         server.Post("/api/files/create", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "FILES_CREATE", req, res);
+        });
+        server.Get("/api/editor/state", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "EDITOR_STATE", req, res);
+        });
+        server.Post("/api/edit", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "EDITOR_EDIT", req, res);
+        });
+        server.Post("/api/undo", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "EDITOR_UNDO", req, res);
         });
     }
 }

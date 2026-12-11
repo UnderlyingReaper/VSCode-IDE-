@@ -12,7 +12,7 @@
 | :---: | :--- | :---: | :--- |
 | **Phase 0** | Repo Setup, CMake/WSL Toolchain & `docs/` Spec Suite | A + B | **Mostly Complete** *(both machines verified; joint spec review pending)* |
 | **Phase 1** | Single-Worker HTTP Pipeline, `"CFRG"` Binary I/O, Config & Core Auth | A + B | **Complete** |
-| **Phase 2** | 2D Buffer, Undo Stack, N-ary Directory Tree, Lockout & Audit Chain | A + B | **In Progress** *(Person A Day 1 DirectoryTree Complete)* |
+| **Phase 2** | 2D Buffer, Undo Stack, N-ary Directory Tree, Lockout & Audit Chain | A + B | **In Progress** *(Person A Complete; Person B Lockout/Audit Pending)* |
 | **Phase 3** | Bloom Filter Linter, Sandboxed `g++`, BST IntelliSense & `#include` Graphs | A + B | Not Started |
 | **Phase 4** | Max-Heap Issues, GitHub Sync, Merge Sort, Scoreboard & Bot Load | B + A | Not Started |
 | **Phase 5** | React + TypeScript + Tailwind + Monaco Web IDE (`Frontend/`) | A + B | Not Started |
@@ -26,8 +26,8 @@
 Your instructor allows **C++17 STL** (so `Backend/include/dsa/` is removed) and requires **any 12–13 Data Structures**. Complete **#1–#12 (Mandatory Core)** + **#13 (Easy 20-Min Buffer)**, and leave **#14 & #15** strictly optional!
 
 ### Required Core Structures (12 / 12)
-- [ ] **1. 2D Dynamic Array** (`std::vector<std::string>` `lines[row][col]`) — *Person A (Phase 2)*
-- [ ] **2. Stack** (`std::stack` Per-User Undo + Debugger Call Stack) — *Person A (Phase 2 & 3)*
+- [x] **1. 2D Dynamic Array** (`std::vector<std::string>` `lines[row][col]`) — *Person A (Phase 2)*
+- [ ] **2. Stack** (`std::stack` Per-User Undo + Debugger Call Stack) — *Person A (Phase 2 Per-User Undo Done; Phase 3 Debugger Call Stack Pending)*
 - [x] **3. Thread-Safe Request Queue** (`std::queue` + `std::mutex` + `std::condition_variable`) — *Person A (Phase 1)*
 - [x] **4. Tree Traversal (Pre-order & Post-order)** (N-ary Directory Tree from `files.bin`) — *Person A (Phase 2)*
 - [ ] **5. BST** (`std::set` / `std::map` `lower_bound` Live C++ Autocomplete) — *Person A (Phase 3)*
@@ -104,10 +104,10 @@ Your instructor allows **C++17 STL** (so `Backend/include/dsa/` is removed) and 
 ## Phase 2: Multi-User Editor, N-ary Directory Tree, Exam Lockout & Audit Chain
 
 ### Person A Tasks (Abdullah — `Backend/include/editor/`)
-- [ ] Implement **DSA #1 (2D Buffer) & DSA #2 (Per-User Undo Stack)** in `Backend/include/editor/editor_buffer.hpp`:
-  - Store each open file's lines in `std::vector<std::string>` (`lines[row][col]` $O(1)$ coordinate lookup), increment `version`, and flush edits to `Backend/workspace_files/<rel_path>`.
-  - Maintain `std::unordered_map<std::string, std::stack<EditDelta>>` so `POST /api/undo` pops only the requesting user's latest edit on `file_id` in **$O(1)$**.
-  - Wire `GET /api/editor/state`, `POST /api/edit` (`REPLACE_FILE_LINES`, `SET_LINE`, `INSERT_LINE`, `DELETE_LINE`), and `POST /api/undo`.
+- [x] Implement **DSA #1 (2D Buffer) & DSA #2 (Per-User Undo Stack)** in [`Backend/include/editor/editor_buffer.hpp`](../Backend/include/editor/editor_buffer.hpp):
+  - Stored each open file's lines in `std::vector<std::string>` (`lines[row][col]` $O(1)$ coordinate lookup), incremented `version`, flushed edits to `Backend/workspace_files/<rel_path>`, and synced `files.bin` stats via `DirectoryTree::updateFileStats`.
+  - Maintained per-user/per-file `std::unordered_map<std::string, std::unordered_map<uint32_t, std::stack<EditDelta>>>` so `POST /api/undo` pops only the requesting user's latest edit on `file_id` in **$O(1)$**.
+  - Wired `GET /api/editor/state`, `POST /api/edit` (`REPLACE_FILE_LINES`, `SET_LINE`, `INSERT_LINE`, `DELETE_LINE`), and `POST /api/undo` (multi-user edit/undo, `files.bin` sync, `404` checks, and reboot persistence verified live).
 - [x] Implement **DSA #4 — N-ary Directory Tree (Pre-order & Post-order)** in [`Backend/include/editor/directory_tree.hpp`](../Backend/include/editor/directory_tree.hpp):
   - Rebuild folder/file hierarchy from `Backend/data/files.bin` on startup (seeding root `workspace` + `hello.cpp` if empty).
   - Explicit **Post-order traversal** (`postOrderComputeTotals`) summing child `size_bytes` and `line_count` into parent folders.
