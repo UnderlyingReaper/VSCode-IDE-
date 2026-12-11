@@ -1,9 +1,12 @@
 #include <atomic>
+#include <cctype>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 #include "httplib.h"
@@ -11,6 +14,8 @@
 #include "core/http_routes.hpp"
 #include "core/request_queue.hpp"
 #include "core/worker_engine.hpp"
+#include "editor/directory_tree.hpp"
+#include "editor/editor_buffer.hpp"
 #include "proctoring/config_manager.hpp"
 #include "proctoring/session_manager.hpp"
 
@@ -45,6 +50,62 @@ namespace
         }
         return std::filesystem::path("data");
     }
+
+    std::filesystem::path resolveWorkspaceDir()
+    {
+        const char* envDir = std::getenv("CODEFORGE_WORKSPACE_DIR");
+        if (envDir && envDir[0] != '\0')
+        {
+            return std::filesystem::path(envDir);
+        }
+        std::error_code ec;
+        if (std::filesystem::is_directory("workspace_files", ec))
+        {
+            return std::filesystem::path("workspace_files");
+        }
+        if (std::filesystem::is_directory("Backend/workspace_files", ec))
+        {
+            return std::filesystem::path("Backend/workspace_files");
+        }
+        return std::filesystem::path("workspace_files");
+    }
+
+    bool parseUint32String(const std::string& raw, uint32_t& out)
+    {
+        if (raw.empty()) return false;
+        for (unsigned char ch : raw)
+        {
+            if (!std::isdigit(ch)) return false;
+        }
+        try
+        {
+            const unsigned long long val = std::stoull(raw);
+            if (val > std::numeric_limits<uint32_t>::max()) return false;
+            out = static_cast<uint32_t>(val);
+            return true;
+        }
+        catch (const std::exception&)
+        {
+            return false;
+        }
+    }
+
+    bool parsePayloadFileId(const nlohmann::json& payload, uint32_t& out)
+    {
+        if (!payload.is_object() ||
+            !payload.contains("file_id") ||
+            !payload.at("file_id").is_number_integer())
+        {
+            return false;
+        }
+        const int64_t val = payload.at("file_id").get<int64_t>();
+        if (val < 0 || val > static_cast<int64_t>(std::numeric_limits<uint32_t>::max()))
+        {
+            return false;
+        }
+        out = static_cast<uint32_t>(val);
+        return true;
+    }
 }
 
 int main()
@@ -52,11 +113,20 @@ int main()
     const std::filesystem::path dataDir = resolveDataDir();
     std::filesystem::create_directories(dataDir);
 
+    const std::filesystem::path workspaceDir = resolveWorkspaceDir();
+    std::filesystem::create_directories(workspaceDir);
+
     include::proctoring::ConfigManager configManager;
     configManager.init((dataDir / "config.bin").string());
 
     include::proctoring::SessionManager sessionManager;
     sessionManager.init((dataDir / "users.bin").string());
+
+    include::editor::DirectoryTree directoryTree;
+    directoryTree.init((dataDir / "files.bin").string(), workspaceDir.string());
+
+    include::editor::EditorBufferManager editorManager;
+    editorManager.initFromTree(directoryTree);
 
     include::core::RequestQueue queue;
     include::core::WorkerEngine worker(queue);
@@ -108,6 +178,144 @@ int main()
             {"ok", true},
             {"config", configManager.toPublicJson()}
         });
+    });
+
+    worker.registerHandler("FILES_TREE", [&](std::shared_ptr<include::core::RequestJob> job) {
+        if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::APPROVED_READ))
+        {
+            return;
+        }
+        include::core::replyJson(job, 200, directoryTree.toTreeJson());
+    });
+
+    worker.registerHandler("FILES_CREATE", [&](std::shared_ptr<include::core::RequestJob> job) {
+        if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::APPROVED_MUTATE))
+        {
+            return;
+        }
+        if (!job->payload.is_object() ||
+            !job->payload.contains("name") || !job->payload.at("name").is_string())
+        {
+            include::core::replyError(job, 400, "VALIDATION_ERROR", "Field 'name' (string) is required");
+            return;
+        }
+
+        int32_t parentId = 0;
+        if (job->payload.contains("parent_id"))
+        {
+            if (!job->payload.at("parent_id").is_number_integer())
+            {
+                include::core::replyError(job, 400, "VALIDATION_ERROR", "Field 'parent_id' must be an integer");
+                return;
+            }
+            const int64_t rawParentId = job->payload.at("parent_id").get<int64_t>();
+            if (rawParentId < 0 || rawParentId > static_cast<int64_t>(std::numeric_limits<int32_t>::max()))
+            {
+                include::core::replyError(job, 404, "NOT_FOUND", "Parent folder not found");
+                return;
+            }
+            parentId = static_cast<int32_t>(rawParentId);
+        }
+
+        bool isFolder = false;
+        if (job->payload.contains("is_folder"))
+        {
+            if (!job->payload.at("is_folder").is_boolean())
+            {
+                include::core::replyError(job, 400, "VALIDATION_ERROR", "Field 'is_folder' must be a boolean");
+                return;
+            }
+            isFolder = job->payload.at("is_folder").get<bool>();
+        }
+
+        std::string initialContent;
+        if (job->payload.contains("initial_content"))
+        {
+            if (!job->payload.at("initial_content").is_string())
+            {
+                include::core::replyError(job, 400, "VALIDATION_ERROR", "Field 'initial_content' must be a string");
+                return;
+            }
+            initialContent = job->payload.at("initial_content").get<std::string>();
+        }
+
+        const std::string name = job->payload.at("name").get<std::string>();
+        const auto result = directoryTree.createEntry(parentId, name, isFolder, initialContent);
+        if (!result.ok)
+        {
+            include::core::replyError(job, result.httpStatus, result.errorCode, result.errorMessage);
+            return;
+        }
+
+        include::core::replyJson(job, result.httpStatus, nlohmann::json{
+            {"ok", true},
+            {"file", result.fileJson}
+        });
+    });
+
+    worker.registerHandler("EDITOR_STATE", [&](std::shared_ptr<include::core::RequestJob> job) {
+        if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::APPROVED_READ))
+        {
+            return;
+        }
+        auto it = job->params.find("file_id");
+        uint32_t fileId = 0;
+        if (it == job->params.end() || !parseUint32String(it->second, fileId))
+        {
+            include::core::replyError(job, 400, "VALIDATION_ERROR", "Query parameter 'file_id' (uint32) is required");
+            return;
+        }
+        const auto result = editorManager.getState(fileId, directoryTree);
+        if (!result.ok)
+        {
+            include::core::replyError(job, result.httpStatus, result.errorCode, result.errorMessage);
+            return;
+        }
+        include::core::replyJson(job, 200, result.data);
+    });
+
+    worker.registerHandler("EDITOR_EDIT", [&](std::shared_ptr<include::core::RequestJob> job) {
+        UserRecord* user = nullptr;
+        if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::APPROVED_MUTATE, &user))
+        {
+            return;
+        }
+        uint32_t fileId = 0;
+        if (!parsePayloadFileId(job->payload, fileId))
+        {
+            include::core::replyError(job, 400, "VALIDATION_ERROR", "Field 'file_id' (uint32) is required");
+            return;
+        }
+        const std::string username = include::storage::readFixedString(user->username, sizeof(user->username));
+        const auto result = editorManager.applyEdit(fileId, username, job->payload, directoryTree);
+        if (!result.ok)
+        {
+            include::core::replyError(job, result.httpStatus, result.errorCode, result.errorMessage);
+            return;
+        }
+        include::core::replyJson(job, 200, result.data);
+    });
+
+    worker.registerHandler("EDITOR_UNDO", [&](std::shared_ptr<include::core::RequestJob> job) {
+        UserRecord* user = nullptr;
+        if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::APPROVED_MUTATE, &user))
+        {
+            return;
+        }
+        uint32_t fileId = 0;
+        if (!parsePayloadFileId(job->payload, fileId))
+        {
+            include::core::replyError(job, 400, "VALIDATION_ERROR", "Field 'file_id' (uint32) is required");
+            return;
+        }
+        const std::string username = include::storage::readFixedString(user->username, sizeof(user->username));
+        const auto result = editorManager.undoLastEdit(fileId, username, directoryTree);
+        if (!result.ok)
+        {
+            include::core::replyError(job, result.httpStatus, result.errorCode, result.errorMessage);
+            return;
+        }
+        include::core::replyJson(job, 200, result.data);
     });
 
     include::core::setupRoutes(server, queue);
