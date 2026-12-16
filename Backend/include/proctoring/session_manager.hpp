@@ -17,6 +17,7 @@
 #include "core/request_queue.hpp"
 #include "editor/directory_tree.hpp"
 #include "json.hpp"
+#include "proctoring/audit_chain.hpp"
 #include "proctoring/config_manager.hpp"
 #include "proctoring/crypto_utils.hpp"
 #include "storage/binary_manager.hpp"
@@ -66,6 +67,12 @@ namespace include::proctoring
         std::unordered_map<uint32_t, CursorState> cursorsByUserId_;
         std::unordered_map<uint32_t, RateWindow> rateWindowsByUserId_;
         std::unordered_map<std::string, RateWindow> authRateWindows_;
+        AuditChain* auditChain_ = nullptr;
+
+        void logAudit(const std::string& actor, const std::string& eventType, const std::string& details)
+        {
+            if (auditChain_ != nullptr) auditChain_->appendEvent(actor, eventType, details);
+        }
 
         static uint64_t currentEpochSeconds()
         {
@@ -145,6 +152,8 @@ namespace include::proctoring
 
         public:
         SessionManager() = default;
+
+        void setAuditChain(AuditChain* chain) { auditChain_ = chain; }
 
         void init(const std::string& path)
         {
@@ -366,6 +375,8 @@ namespace include::proctoring
                         cursorsByUserId_.erase(uid);
                         // Block the mismatched request even if the lockout cannot be saved.
                         persistUserUpdate(uid, next);
+                        logAudit(storage::readFixedString(user->username, sizeof(user->username)),
+                                 "VIOLATION_SUBNET", "Client IP outside allowed subnet or changed mid-session");
                         core::replyError(job,
                                          403,
                                          "SUBNET_BLOCKED",
@@ -408,8 +419,12 @@ namespace include::proctoring
             }
 
             const auto& reason = payload.at("reason").get_ref<const std::string&>();
-            if (reason != "TAB_SWITCH" && reason != "WINDOW_BLUR" && reason != "FULLSCREEN_EXIT" &&
-                reason != "SUBNET_MISMATCH" && reason != "OTHER")
+            const char* eventType;
+            if (reason == "TAB_SWITCH" || reason == "WINDOW_BLUR") eventType = "VIOLATION_TAB";
+            else if (reason == "FULLSCREEN_EXIT") eventType = "VIOLATION_FULLSCREEN";
+            else if (reason == "SUBNET_MISMATCH") eventType = "VIOLATION_SUBNET";
+            else if (reason == "OTHER") eventType = "VIOLATION_OTHER";
+            else
             {
                 core::replyError(job, 400, "VALIDATION_ERROR", "Unknown violation reason");
                 return;
@@ -441,6 +456,8 @@ namespace include::proctoring
 
                 if (next.approval_status == STATUS_LOCKED_OUT || next.is_screen_locked != 0)
                     cursorsByUserId_.erase(uid);
+
+                logAudit(storage::readFixedString(next.username, sizeof(next.username)), eventType, reason);
             }
 
             const uint32_t violationCount = next.violation_count;
@@ -454,7 +471,8 @@ namespace include::proctoring
 
         void handleAdminUserAction(const std::shared_ptr<core::RequestJob>& job, const ConfigRecord& cfg)
         {
-            if (!authorize(job, cfg, AccessLevel::ADMIN_ONLY)) return;
+            UserRecord* admin = nullptr;
+            if (!authorize(job, cfg, AccessLevel::ADMIN_ONLY, &admin)) return;
 
             const auto& payload = job->payload;
             uint32_t userId = 0;
@@ -466,7 +484,11 @@ namespace include::proctoring
             }
 
             const auto& action = payload.at("action").get_ref<const std::string&>();
-            if (action != "APPROVE" && action != "LOCK" && action != "UNLOCK")
+            const char* eventType;
+            if (action == "APPROVE") eventType = "USER_APPROVED";
+            else if (action == "LOCK") eventType = "USER_LOCKED";
+            else if (action == "UNLOCK") eventType = "USER_UNLOCKED";
+            else
             {
                 core::replyError(job, 400, "VALIDATION_ERROR", "Unknown user action");
                 return;
@@ -495,6 +517,8 @@ namespace include::proctoring
             }
 
             if (lock) cursorsByUserId_.erase(userId);
+            logAudit(storage::readFixedString(admin->username, sizeof(admin->username)), eventType,
+                     "Student " + storage::readFixedString(next.username, sizeof(next.username)));
             core::replyJson(job, 200, nlohmann::json{{"ok", true}, {"user", userToPublicJson(next)}});
         }
 
@@ -602,6 +626,7 @@ namespace include::proctoring
 
             if (!isIpAllowed(clientIp, cfg))
             {
+                logAudit(username, "VIOLATION_SUBNET", "Registration denied outside allowed exam subnet");
                 core::replyError(job, 403, "SUBNET_BLOCKED", "Registration denied outside allowed exam subnet");
                 return;
             }
@@ -633,6 +658,7 @@ namespace include::proctoring
             usernameToId_[username] = storedIdx;
 
             const std::string token = issueSessionToken(rec);
+            logAudit(username, "AUTH_REGISTER", "Student account registered");
             core::replyJson(job, 201, nlohmann::json{
                 {"ok", true},
                 {"token", token},
@@ -687,6 +713,7 @@ namespace include::proctoring
             {
                 if (!isIpAllowed(clientIp, cfg))
                 {
+                    logAudit(username, "VIOLATION_SUBNET", "Login denied outside allowed exam subnet");
                     core::replyError(job, 403, "SUBNET_BLOCKED", "Login denied outside allowed exam subnet");
                     return;
                 }
@@ -697,6 +724,7 @@ namespace include::proctoring
             }
 
             const std::string token = issueSessionToken(user);
+            logAudit(username, "AUTH_LOGIN", "Session started");
             core::replyJson(job, 200, nlohmann::json{
                 {"ok", true},
                 {"token", token},
@@ -718,6 +746,7 @@ namespace include::proctoring
             activeTokenByUserId_.erase(uid);
             cursorsByUserId_.erase(uid);
 
+            logAudit(storage::readFixedString(user->username, sizeof(user->username)), "AUTH_LOGOUT", "Session ended");
             core::replyJson(job, 200, nlohmann::json{{"ok", true}});
         }
 

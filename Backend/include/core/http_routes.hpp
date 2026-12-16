@@ -168,6 +168,12 @@ namespace include::core
         server.Post("/admin/users/action", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "ADMIN_USER_ACTION", req, res);
         });
+        server.Get("/admin/audit", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "ADMIN_AUDIT_GET", req, res);
+        });
+        server.Get("/admin/audit/verify", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "ADMIN_AUDIT_VERIFY", req, res);
+        });
 
         // Phase 2 Workspace Explorer & Multi-User Editor (Person A)
         server.Get("/api/files/tree", [&queue](const httplib::Request& req, httplib::Response& res) {

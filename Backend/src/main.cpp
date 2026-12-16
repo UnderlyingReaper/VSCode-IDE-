@@ -16,6 +16,7 @@
 #include "core/worker_engine.hpp"
 #include "editor/directory_tree.hpp"
 #include "editor/editor_buffer.hpp"
+#include "proctoring/audit_chain.hpp"
 #include "proctoring/config_manager.hpp"
 #include "proctoring/session_manager.hpp"
 
@@ -119,8 +120,12 @@ int main()
     include::proctoring::ConfigManager configManager;
     configManager.init((dataDir / "config.bin").string());
 
+    include::proctoring::AuditChain auditChain;
+    auditChain.init((dataDir / "audit.bin").string());
+
     include::proctoring::SessionManager sessionManager;
     sessionManager.init((dataDir / "users.bin").string());
+    sessionManager.setAuditChain(&auditChain);
 
     include::editor::DirectoryTree directoryTree;
     directoryTree.init((dataDir / "files.bin").string(), workspaceDir.string());
@@ -168,7 +173,8 @@ int main()
     });
 
     worker.registerHandler("ADMIN_CONFIG_PUT", [&](std::shared_ptr<include::core::RequestJob> job) {
-        if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::ADMIN_ONLY))
+        UserRecord* admin = nullptr;
+        if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::ADMIN_ONLY, &admin))
         {
             return;
         }
@@ -178,14 +184,52 @@ int main()
             include::core::replyError(job, 400, "VALIDATION_ERROR", errMsg);
             return;
         }
+        const auto config = configManager.toPublicJson();
+        std::string updatedKeys;
+        for (const auto& item : job->payload.items())
+        {
+            const std::string& key = item.key();
+            if (key != "github_pat" && key != "clear_github_pat" &&
+                (key == "has_github_pat" || !config.contains(key)))
+            {
+                continue;
+            }
+            if (!updatedKeys.empty()) updatedKeys += ", ";
+            updatedKeys += key;
+        }
+        if (updatedKeys.size() >= sizeof(AuditRecord::details))
+        {
+            constexpr char suffix[] = ", ...";
+            updatedKeys.resize(updatedKeys.rfind(", ", sizeof(AuditRecord::details) - sizeof(suffix)));
+            updatedKeys += suffix;
+        }
+        auditChain.appendEvent(include::storage::readFixedString(admin->username, sizeof(admin->username)),
+                               "CONFIG_UPDATED",
+                               updatedKeys.empty() ? "No configuration keys supplied" : updatedKeys);
         include::core::replyJson(job, 200, nlohmann::json{
             {"ok", true},
-            {"config", configManager.toPublicJson()}
+            {"config", config}
         });
     });
 
     worker.registerHandler("ADMIN_USER_ACTION", [&](std::shared_ptr<include::core::RequestJob> job) {
         sessionManager.handleAdminUserAction(job, configManager.get());
+    });
+
+    worker.registerHandler("ADMIN_AUDIT_GET", [&](std::shared_ptr<include::core::RequestJob> job) {
+        if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::ADMIN_ONLY))
+        {
+            return;
+        }
+        include::core::replyJson(job, 200, auditChain.toEventsJson(), nlohmann::json::error_handler_t::replace);
+    });
+
+    worker.registerHandler("ADMIN_AUDIT_VERIFY", [&](std::shared_ptr<include::core::RequestJob> job) {
+        if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::ADMIN_ONLY))
+        {
+            return;
+        }
+        include::core::replyJson(job, 200, auditChain.toVerifyJson());
     });
 
     worker.registerHandler("FILES_TREE", [&](std::shared_ptr<include::core::RequestJob> job) {
@@ -197,7 +241,8 @@ int main()
     });
 
     worker.registerHandler("FILES_CREATE", [&](std::shared_ptr<include::core::RequestJob> job) {
-        if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::APPROVED_MUTATE))
+        UserRecord* user = nullptr;
+        if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::APPROVED_MUTATE, &user))
         {
             return;
         }
@@ -255,6 +300,8 @@ int main()
             return;
         }
 
+        auditChain.appendEvent(include::storage::readFixedString(user->username, sizeof(user->username)),
+                               "FILE_CREATED", result.fileJson.at("disk_rel_path").get_ref<const std::string&>());
         include::core::replyJson(job, result.httpStatus, nlohmann::json{
             {"ok", true},
             {"file", result.fileJson}
