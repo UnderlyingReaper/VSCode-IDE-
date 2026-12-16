@@ -179,6 +179,16 @@ namespace include::proctoring
                 }
                 expectedPrevHash = currHash;
             }
+            if (records.size() != chain_.size())
+            {
+                return {false, checked, static_cast<int64_t>(std::min(records.size(), chain_.size()))};
+            }
+            if (!chain_.empty() &&
+                storage::readFixedString(records.back().curr_hash, sizeof(records.back().curr_hash)) !=
+                storage::readFixedString(chain_.back().curr_hash, sizeof(chain_.back().curr_hash)))
+            {
+                return {false, checked, static_cast<int64_t>(chain_.size() - 1)};
+            }
             return {true, checked, -1};
         }
 

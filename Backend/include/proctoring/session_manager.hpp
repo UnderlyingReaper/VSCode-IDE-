@@ -71,7 +71,10 @@ namespace include::proctoring
 
         void logAudit(const std::string& actor, const std::string& eventType, const std::string& details)
         {
-            if (auditChain_ != nullptr) auditChain_->appendEvent(actor, eventType, details);
+            if (auditChain_ != nullptr && !auditChain_->appendEvent(actor, eventType, details))
+            {
+                std::cerr << "[CodeForge] WARNING: Failed to append audit event: " << eventType << '\n';
+            }
         }
 
         static uint64_t currentEpochSeconds()
@@ -99,6 +102,39 @@ namespace include::proctoring
             if (!storage::updateRecordAt<UserRecord>(filePath_, userId, next)) return false;
             users_[userId] = next;
             return true;
+        }
+
+        bool enforceStudentSubnetPolicy(const std::shared_ptr<core::RequestJob>& job,
+                                        UserRecord* user,
+                                        const ConfigRecord& cfg)
+        {
+            if (user->role != ROLE_STUDENT || cfg.enforce_subnet_network_lock == 0) return true;
+
+            const std::string reqIp = normalizeIp(job->clientIp);
+            const std::string boundIp = storage::readFixedString(user->bound_ip, sizeof(user->bound_ip));
+            if (isIpAllowed(reqIp, cfg) && (boundIp.empty() || reqIp == boundIp)) return true;
+
+            const uint32_t uid = user->user_id;
+            UserRecord next = *user;
+            const bool alreadyLocked = (user->approval_status == STATUS_LOCKED_OUT || user->is_screen_locked != 0);
+            next.approval_status = STATUS_LOCKED_OUT;
+            next.is_screen_locked = 1;
+            if (!alreadyLocked) ++next.violation_count;
+
+            cursorsByUserId_.erase(uid);
+            if (!persistUserUpdate(uid, next))
+            {
+                users_[uid] = next;
+                std::cerr << "[CodeForge] WARNING: Failed to persist subnet lockout for user " << uid << '\n';
+            }
+
+            const char* message = "Client IP outside allowed subnet or changed mid-session";
+            if (!alreadyLocked)
+            {
+                logAudit(storage::readFixedString(next.username, sizeof(next.username)), "VIOLATION_SUBNET", message);
+            }
+            core::replyError(job, 403, "SUBNET_BLOCKED", message);
+            return false;
         }
 
         template <typename Key>
@@ -329,6 +365,7 @@ namespace include::proctoring
                 core::replyError(job, 401, "UNAUTHORIZED", "Missing or invalid session token");
                 return false;
             }
+            if (!enforceStudentSubnetPolicy(job, user, cfg)) return false;
 
             if (level == AccessLevel::ADMIN_ONLY)
             {
@@ -359,30 +396,6 @@ namespace include::proctoring
                 {
                     core::replyError(job, 403, "PENDING_APPROVAL", "Account is waiting for TA approval");
                     return false;
-                }
-
-                if (cfg.enforce_subnet_network_lock != 0)
-                {
-                    const std::string reqIp = normalizeIp(job->clientIp);
-                    const std::string boundIp = storage::readFixedString(user->bound_ip, sizeof(user->bound_ip));
-                    if (!isIpAllowed(reqIp, cfg) || (!boundIp.empty() && reqIp != boundIp))
-                    {
-                        const uint32_t uid = user->user_id;
-                        UserRecord next = *user;
-                        next.approval_status = STATUS_LOCKED_OUT;
-                        next.is_screen_locked = 1;
-                        ++next.violation_count;
-                        cursorsByUserId_.erase(uid);
-                        // Block the mismatched request even if the lockout cannot be saved.
-                        persistUserUpdate(uid, next);
-                        logAudit(storage::readFixedString(user->username, sizeof(user->username)),
-                                 "VIOLATION_SUBNET", "Client IP outside allowed subnet or changed mid-session");
-                        core::replyError(job,
-                                         403,
-                                         "SUBNET_BLOCKED",
-                                         "Client IP outside allowed subnet or changed mid-session");
-                        return false;
-                    }
                 }
 
                 if (level == AccessLevel::APPROVED_MUTATE)
@@ -503,6 +516,11 @@ namespace include::proctoring
             if (user->role == ROLE_ADMIN)
             {
                 core::replyError(job, 400, "VALIDATION_ERROR", "Cannot modify an admin account");
+                return;
+            }
+            if (action == "APPROVE" && (user->approval_status == STATUS_LOCKED_OUT || user->is_screen_locked != 0))
+            {
+                core::replyError(job, 400, "VALIDATION_ERROR", "Locked students must be unlocked with 'UNLOCK'");
                 return;
             }
 
@@ -758,6 +776,7 @@ namespace include::proctoring
                 core::replyError(job, 401, "UNAUTHORIZED", "Missing or invalid session token");
                 return;
             }
+            if (!enforceStudentSubnetPolicy(job, user, configManager.get())) return;
 
             core::replyJson(job, 200, nlohmann::json{
                 {"ok", true},
