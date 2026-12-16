@@ -420,12 +420,59 @@ namespace include::editor
             return res;
         }
 
+        bool softDeleteEntry(uint32_t fileId, std::string* errorMessage = nullptr)
+        {
+            if (fileId == 0)
+            {
+                if (errorMessage) *errorMessage = "Cannot delete the root folder";
+                return false;
+            }
+            if (fileId >= _records.size())
+            {
+                if (errorMessage) *errorMessage = "File or folder not found";
+                return false;
+            }
+
+            const FileRecord& current = _records[fileId];
+            if (current.is_deleted != 0)
+            {
+                if (errorMessage) *errorMessage = "Entry is already deleted";
+                return false;
+            }
+
+            if (current.is_folder != 0)
+            {
+                for (const auto& child : _records)
+                {
+                    if (child.is_deleted == 0 && child.parent_id >= 0 &&
+                        static_cast<uint32_t>(child.parent_id) == fileId)
+                    {
+                        if (errorMessage) *errorMessage = "Cannot delete a non-empty folder";
+                        return false;
+                    }
+                }
+            }
+
+            FileRecord rec = current;
+            rec.is_deleted = 1;
+            rec.updated_at_epoch = nowEpoch();
+            if (!storage::updateRecordAt<FileRecord>(_filesBinPath, fileId, rec))
+            {
+                if (errorMessage) *errorMessage = "Failed to persist deletion";
+                return false;
+            }
+
+            _records[fileId] = rec;
+            rebuildTree();
+            return true;
+        }
+
         bool updateFileStats(uint32_t fileId, uint32_t lineCount, uint32_t sizeBytes)
         {
-            if (fileId >= _records.size()) return false;
-            FileRecord& rec = _records[fileId];
-            if (rec.is_deleted != 0 || rec.is_folder != 0) return false;
+            const FileRecord* current = findRecord(fileId);
+            if (!current || current->is_folder != 0) return false;
 
+            FileRecord rec = *current;
             rec.line_count = lineCount;
             rec.size_bytes = sizeBytes;
             rec.updated_at_epoch = nowEpoch();
@@ -433,6 +480,7 @@ namespace include::editor
             if (!storage::updateRecordAt<FileRecord>(_filesBinPath, fileId, rec))
                 return false;
 
+            _records[fileId] = rec;
             rebuildTree();
             return true;
         }

@@ -12,7 +12,7 @@
 | :---: | :--- | :---: | :--- |
 | **Phase 0** | Repo Setup, CMake/WSL Toolchain & `docs/` Spec Suite | A + B | **Mostly Complete** *(both machines verified; joint spec review pending)* |
 | **Phase 1** | Single-Worker HTTP Pipeline, `"CFRG"` Binary I/O, Config & Core Auth | A + B | **Complete** |
-| **Phase 2** | 2D Buffer, Undo Stack, N-ary Directory Tree, Lockout & Audit Chain | A + B | **In Progress** *(Person A Complete; Person B Lockout/Audit Pending)* |
+| **Phase 2** | 2D Buffer, Undo Stack, N-ary Directory Tree, Lockout & Audit Chain | A + B | **Complete** *(Person A & Person B Complete)* |
 | **Phase 3** | Bloom Filter Linter, Sandboxed `g++`, BST IntelliSense & `#include` Graphs | A + B | Not Started |
 | **Phase 4** | Max-Heap Issues, GitHub Sync, Merge Sort, Scoreboard & Bot Load | B + A | Not Started |
 | **Phase 5** | React + TypeScript + Tailwind + Monaco Web IDE (`Frontend/`) | A + B | Not Started |
@@ -33,8 +33,8 @@ Your instructor allows **C++17 STL** (so `Backend/include/dsa/` is removed) and 
 - [ ] **5. BST** (`std::set` / `std::map` `lower_bound` Live C++ Autocomplete) — *Person A (Phase 3)*
 - [ ] **6. BFS** (`std::unordered_map` graph + `std::queue` Header `#include` Blast-Radius) — *Person A (Phase 3)*
 - [ ] **7. DFS** (`std::unordered_map` graph + `std::stack` Circular `#include` & Safe-Delete Guard) — *Person A (Phase 3)*
-- [ ] **8. Hash Table** (`std::unordered_map` Auth Sessions, Screen-Lock, Live Cursors, Rate Limiter & Watch Window) — *Person B (Phase 1 Auth/Rate-Limit Done; Phase 2 Lockout/Cursors Pending)*
-- [ ] **9. Doubly Linked List** (`std::list` Tamper-Evident Commit & Proctor Audit Chain with Rolling Hash) — *Person B (Phase 2)*
+- [ ] **8. Hash Table** (`std::unordered_map` Auth Sessions, Screen-Lock, Live Cursors, Rate Limiter & Watch Window) — *Person B* *(Phase 1 Auth/Rate-Limit Done; Phase 2 Lockout/Cursors Done; Phase 3 Watch Window Pending)*
+- [x] **9. Doubly Linked List** (`std::list` Tamper-Evident Commit & Proctor Audit Chain with Rolling Hash) — *Person B (Phase 2)*
 - [ ] **10. Max-Heap** (`std::priority_queue` Issues & TA Proctor Alert Triage `1–100` severity) — *Person B (Phase 4)*
 - [ ] **11. Merge Sort** (`mergeSort()` template / `std::stable_sort` for TA Roster & File Explorer) — *Person B (Phase 4)*
 - [ ] **12. Bloom Filter** (`std::bitset<8192>` + 3 Hashes + Exact Set Confirm for Banned STL/Network Guard) — *Person B (Phase 3)*
@@ -115,20 +115,20 @@ Your instructor allows **C++17 STL** (so `Backend/include/dsa/` is removed) and 
   - Strict filename/extension allowlist + `std::filesystem::weakly_canonical` traversal guard inside `POST /api/files/create` (`SEC-03`, `409 CONFLICT`, and `files.bin` reboot persistence verified live).
 
 ### Person B Tasks (Aashir — `Backend/include/proctoring/` & `storage/`)
-- [ ] Wire `files.bin` persistence helpers so creating/editing/deleting files updates `FileRecord` in `Backend/data/files.bin` via $O(1)$ `updateRecordAt` / `appendRecord`.
-- [ ] Implement **Live Proctoring Lockout & Multi-User Cursors** in `Backend/include/proctoring/session_manager.hpp`:
+- [x] Wire `files.bin` persistence helpers so creating/editing/deleting files updates `FileRecord` in `Backend/data/files.bin` via $O(1)$ `updateRecordAt` / `appendRecord`.
+- [x] Implement **Live Proctoring Lockout & Multi-User Cursors** in `Backend/include/proctoring/session_manager.hpp`:
   - `POST /api/violation`: Sets `approval_status = STATUS_LOCKED_OUT` and `is_screen_locked = 1`, increments `violation_count`, persists to `users.bin` in $O(1)$, and blocks student edit/compile actions when `strict_screen_lock_mode` is enabled.
   - `POST /admin/users/action`: Allows `ROLE_ADMIN` to `APPROVE`, `LOCK`, or `UNLOCK` any student in $O(1)$.
   - `POST /api/cursor`: Stores `{file_id, row, col, updated_at}` in the session Hash Table so `GET /api/editor/state` returns active teammate cursors.
   - Worker policy middleware checking `ROLE_ADMIN` vs `PENDING_APPROVAL` vs `LOCKED_OUT` vs `bound_ip` mismatch vs `workspace_lock_readonly`.
-- [ ] Implement **DSA #9 — Tamper-Evident Audit Chain (`std::list`)** in `Backend/include/proctoring/audit_chain.hpp`:
+- [x] Implement **DSA #9 — Tamper-Evident Audit Chain (`std::list`)** in `Backend/include/proctoring/audit_chain.hpp`:
   - Use `std::list<AuditRecord>` appending every auth, approval, violation, lock/unlock, config, file, and issue event in $O(1)$ at the tail.
   - Compute SHA-256 rolling hash `curr_hash` chained from `prev_hash` and persist to `Backend/data/audit.bin`.
   - Wire `GET /admin/audit` and `GET /admin/audit/verify` (`verifyIntegrity()`).
 
 ### Phase 2 Integration & Verification Check
-- [ ] Simulate Student A and Student B editing `hello.cpp`, verify `POST /api/undo` reverts only Student A's last edit, then fire `POST /api/violation` for Student A and confirm their next `POST /api/edit` fails with `403 LOCKED_OUT` until Admin runs `UNLOCK`.
-- [ ] Call `GET /admin/audit/verify` and confirm `integrity_valid: true`.
+- [x] Simulate Student A and Student B editing `hello.cpp`, verify `POST /api/undo` reverts only Student A's last edit, then fire `POST /api/violation` for Student A and confirm their next `POST /api/edit` fails with `403 LOCKED_OUT` until Admin runs `UNLOCK`.
+- [x] Call `GET /admin/audit/verify` and confirm `integrity_valid: true`.
 
 ---
 

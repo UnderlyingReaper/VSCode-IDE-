@@ -28,12 +28,15 @@ namespace include::core
         std::promise<std::string> responseBox;
     };
 
-    inline void replyJson(const std::shared_ptr<RequestJob>& job, int status, const nlohmann::json& body)
+    inline void replyJson(const std::shared_ptr<RequestJob>& job,
+                          int status,
+                          const nlohmann::json& body,
+                          nlohmann::json::error_handler_t encodingErrors = nlohmann::json::error_handler_t::strict)
     {
         if (!job || job->responded) return;
         job->httpStatus = status;
         job->responded = true;
-        job->responseBox.set_value(body.dump());
+        job->responseBox.set_value(body.dump(-1, ' ', false, encodingErrors));
     }
 
     inline void replyError(const std::shared_ptr<RequestJob>& job,
