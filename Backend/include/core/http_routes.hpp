@@ -155,12 +155,18 @@ namespace include::core
         server.Get("/api/auth/me", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "AUTH_ME", req, res);
         });
+        server.Post("/api/violation", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "PROCTOR_VIOLATION", req, res);
+        });
 
         server.Get("/admin/config", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "ADMIN_CONFIG_GET", req, res);
         });
         server.Put("/admin/config", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "ADMIN_CONFIG_PUT", req, res);
+        });
+        server.Post("/admin/users/action", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "ADMIN_USER_ACTION", req, res);
         });
 
         // Phase 2 Workspace Explorer & Multi-User Editor (Person A)
@@ -175,6 +181,9 @@ namespace include::core
         });
         server.Post("/api/edit", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "EDITOR_EDIT", req, res);
+        });
+        server.Post("/api/cursor", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "EDITOR_CURSOR", req, res);
         });
         server.Post("/api/undo", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "EDITOR_UNDO", req, res);

@@ -152,6 +152,10 @@ int main()
         sessionManager.handleMe(job, configManager);
     });
 
+    worker.registerHandler("PROCTOR_VIOLATION", [&](std::shared_ptr<include::core::RequestJob> job) {
+        sessionManager.handleViolation(job, configManager.get());
+    });
+
     worker.registerHandler("ADMIN_CONFIG_GET", [&](std::shared_ptr<include::core::RequestJob> job) {
         if (!sessionManager.authorize(job, configManager.get(), include::proctoring::AccessLevel::ADMIN_ONLY))
         {
@@ -178,6 +182,10 @@ int main()
             {"ok", true},
             {"config", configManager.toPublicJson()}
         });
+    });
+
+    worker.registerHandler("ADMIN_USER_ACTION", [&](std::shared_ptr<include::core::RequestJob> job) {
+        sessionManager.handleAdminUserAction(job, configManager.get());
     });
 
     worker.registerHandler("FILES_TREE", [&](std::shared_ptr<include::core::RequestJob> job) {
@@ -271,7 +279,13 @@ int main()
             include::core::replyError(job, result.httpStatus, result.errorCode, result.errorMessage);
             return;
         }
-        include::core::replyJson(job, 200, result.data);
+        nlohmann::json data = result.data;
+        data["cursors"] = sessionManager.getActiveCursorsForFile(fileId);
+        include::core::replyJson(job, 200, data);
+    });
+
+    worker.registerHandler("EDITOR_CURSOR", [&](std::shared_ptr<include::core::RequestJob> job) {
+        sessionManager.handleCursor(job, configManager.get(), directoryTree);
     });
 
     worker.registerHandler("EDITOR_EDIT", [&](std::shared_ptr<include::core::RequestJob> job) {

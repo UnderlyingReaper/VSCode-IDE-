@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -14,6 +15,7 @@
 
 #include "common/binary_records.hpp"
 #include "core/request_queue.hpp"
+#include "editor/directory_tree.hpp"
 #include "json.hpp"
 #include "proctoring/config_manager.hpp"
 #include "proctoring/crypto_utils.hpp"
@@ -70,6 +72,26 @@ namespace include::proctoring
             const auto now = std::chrono::system_clock::now();
             return static_cast<uint64_t>(
                 std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count());
+        }
+
+        static bool parseUint32Field(const nlohmann::json& payload, const char* field, uint32_t& out)
+        {
+            const auto it = payload.find(field);
+            if (it == payload.end() || !it->is_number_integer()) return false;
+            if (!it->is_number_unsigned() && it->get<int64_t>() < 0) return false;
+
+            const auto value = it->get<uint64_t>();
+            if (value > std::numeric_limits<uint32_t>::max()) return false;
+
+            out = static_cast<uint32_t>(value);
+            return true;
+        }
+
+        bool persistUserUpdate(uint32_t userId, const UserRecord& next)
+        {
+            if (!storage::updateRecordAt<UserRecord>(filePath_, userId, next)) return false;
+            users_[userId] = next;
+            return true;
         }
 
         template <typename Key>
@@ -336,11 +358,14 @@ namespace include::proctoring
                     const std::string boundIp = storage::readFixedString(user->bound_ip, sizeof(user->bound_ip));
                     if (!isIpAllowed(reqIp, cfg) || (!boundIp.empty() && reqIp != boundIp))
                     {
-                        user->approval_status = STATUS_LOCKED_OUT;
-                        user->is_screen_locked = 1;
-                        user->violation_count = user->violation_count + 1;
                         const uint32_t uid = user->user_id;
-                        storage::updateRecordAt<UserRecord>(filePath_, uid, *user);
+                        UserRecord next = *user;
+                        next.approval_status = STATUS_LOCKED_OUT;
+                        next.is_screen_locked = 1;
+                        ++next.violation_count;
+                        cursorsByUserId_.erase(uid);
+                        // Block the mismatched request even if the lockout cannot be saved.
+                        persistUserUpdate(uid, next);
                         core::replyError(job,
                                          403,
                                          "SUBNET_BLOCKED",
@@ -368,6 +393,176 @@ namespace include::proctoring
 
             if (outUser) *outUser = user;
             return true;
+        }
+
+        void handleViolation(const std::shared_ptr<core::RequestJob>& job, const ConfigRecord& cfg)
+        {
+            UserRecord* user = nullptr;
+            if (!authorize(job, cfg, AccessLevel::ANY_AUTHENTICATED, &user)) return;
+
+            const auto& payload = job->payload;
+            if (!payload.is_object() || !payload.contains("reason") || !payload.at("reason").is_string())
+            {
+                core::replyError(job, 400, "VALIDATION_ERROR", "Field 'reason' must be a string");
+                return;
+            }
+
+            const auto& reason = payload.at("reason").get_ref<const std::string&>();
+            if (reason != "TAB_SWITCH" && reason != "WINDOW_BLUR" && reason != "FULLSCREEN_EXIT" &&
+                reason != "SUBNET_MISMATCH" && reason != "OTHER")
+            {
+                core::replyError(job, 400, "VALIDATION_ERROR", "Unknown violation reason");
+                return;
+            }
+
+            uint32_t fileId = 0;
+            if (payload.contains("file_id") && !parseUint32Field(payload, "file_id", fileId))
+            {
+                core::replyError(job, 400, "VALIDATION_ERROR", "Field 'file_id' must be a uint32");
+                return;
+            }
+
+            UserRecord next = *user;
+            if (next.role == ROLE_STUDENT)
+            {
+                const uint32_t uid = next.user_id;
+                ++next.violation_count;
+                if (cfg.strict_screen_lock_mode != 0)
+                {
+                    next.approval_status = STATUS_LOCKED_OUT;
+                    next.is_screen_locked = 1;
+                }
+
+                if (!persistUserUpdate(uid, next))
+                {
+                    core::replyError(job, 500, "INTERNAL_ERROR", "Failed to persist violation");
+                    return;
+                }
+
+                if (next.approval_status == STATUS_LOCKED_OUT || next.is_screen_locked != 0)
+                    cursorsByUserId_.erase(uid);
+            }
+
+            const uint32_t violationCount = next.violation_count;
+            core::replyJson(job, 200, nlohmann::json{
+                {"ok", true},
+                {"approval_status", approvalStatusToString(next.approval_status)},
+                {"is_screen_locked", next.is_screen_locked != 0},
+                {"violation_count", violationCount}
+            });
+        }
+
+        void handleAdminUserAction(const std::shared_ptr<core::RequestJob>& job, const ConfigRecord& cfg)
+        {
+            if (!authorize(job, cfg, AccessLevel::ADMIN_ONLY)) return;
+
+            const auto& payload = job->payload;
+            uint32_t userId = 0;
+            if (!parseUint32Field(payload, "user_id", userId) ||
+                !payload.contains("action") || !payload.at("action").is_string())
+            {
+                core::replyError(job, 400, "VALIDATION_ERROR", "Fields 'user_id' (uint32) and 'action' (string) are required");
+                return;
+            }
+
+            const auto& action = payload.at("action").get_ref<const std::string&>();
+            if (action != "APPROVE" && action != "LOCK" && action != "UNLOCK")
+            {
+                core::replyError(job, 400, "VALIDATION_ERROR", "Unknown user action");
+                return;
+            }
+
+            const UserRecord* user = findUserById(userId);
+            if (!user)
+            {
+                core::replyError(job, 404, "NOT_FOUND", "User not found");
+                return;
+            }
+            if (user->role == ROLE_ADMIN)
+            {
+                core::replyError(job, 400, "VALIDATION_ERROR", "Cannot modify an admin account");
+                return;
+            }
+
+            UserRecord next = *user;
+            const bool lock = action == "LOCK";
+            next.approval_status = lock ? STATUS_LOCKED_OUT : STATUS_APPROVED;
+            next.is_screen_locked = lock ? 1 : 0;
+            if (!persistUserUpdate(userId, next))
+            {
+                core::replyError(job, 500, "INTERNAL_ERROR", "Failed to persist user action");
+                return;
+            }
+
+            if (lock) cursorsByUserId_.erase(userId);
+            core::replyJson(job, 200, nlohmann::json{{"ok", true}, {"user", userToPublicJson(next)}});
+        }
+
+        void handleCursor(const std::shared_ptr<core::RequestJob>& job,
+                          const ConfigRecord& cfg,
+                          const editor::DirectoryTree& directoryTree)
+        {
+            UserRecord* user = nullptr;
+            if (!authorize(job, cfg, AccessLevel::APPROVED_READ, &user)) return;
+
+            uint32_t fileId = 0;
+            uint32_t row = 0;
+            uint32_t col = 0;
+            if (!parseUint32Field(job->payload, "file_id", fileId) ||
+                !parseUint32Field(job->payload, "row", row) ||
+                !parseUint32Field(job->payload, "col", col))
+            {
+                core::replyError(job, 400, "VALIDATION_ERROR", "Fields 'file_id', 'row', and 'col' must be uint32 integers");
+                return;
+            }
+
+            const FileRecord* file = directoryTree.findRecord(fileId);
+            if (!file || file->is_folder != 0)
+            {
+                core::replyError(job, 404, "NOT_FOUND", "File not found");
+                return;
+            }
+
+            const uint32_t uid = user->user_id;
+            const std::string username = storage::readFixedString(user->username, sizeof(user->username));
+            cursorsByUserId_[uid] = CursorState{fileId, username, row, col, currentEpochSeconds()};
+            core::replyJson(job, 200, nlohmann::json{{"ok", true}});
+        }
+
+        nlohmann::json getActiveCursorsForFile(uint32_t fileId, uint64_t staleAfterSec = 30) const
+        {
+            const uint64_t now = currentEpochSeconds();
+            std::vector<const CursorState*> active;
+            for (const auto& [uid, cursor] : cursorsByUserId_)
+            {
+                if (cursor.file_id != fileId || activeTokenByUserId_.find(uid) == activeTokenByUserId_.end())
+                    continue;
+
+                const UserRecord* user = findUserById(uid);
+                if (!user || user->approval_status == STATUS_LOCKED_OUT || user->is_screen_locked != 0)
+                    continue;
+
+                if (staleAfterSec > 0 && now > cursor.updated_at_epoch && now - cursor.updated_at_epoch > staleAfterSec)
+                    continue;
+
+                active.push_back(&cursor);
+            }
+
+            std::sort(active.begin(), active.end(), [](const CursorState* lhs, const CursorState* rhs) {
+                return lhs->username < rhs->username;
+            });
+
+            nlohmann::json cursors = nlohmann::json::array();
+            for (const CursorState* cursor : active)
+            {
+                cursors.push_back({
+                    {"username", cursor->username},
+                    {"row", cursor->row},
+                    {"col", cursor->col},
+                    {"updated_at_epoch", cursor->updated_at_epoch}
+                });
+            }
+            return cursors;
         }
 
         void handleRegister(const std::shared_ptr<core::RequestJob>& job, const ConfigRecord& cfg)
