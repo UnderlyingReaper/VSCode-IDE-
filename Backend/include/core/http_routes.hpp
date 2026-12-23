@@ -203,5 +203,15 @@ namespace include::core
         server.Post("/api/undo", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "EDITOR_UNDO", req, res);
         });
+
+        server.Get("/api/issues", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "ISSUES_LIST", req, res);
+        });
+        server.Post("/api/issues", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "ISSUES_CREATE", req, res);
+        });
+        server.Post(R"(/api/issues/(\d+)/resolve)", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "ISSUES_RESOLVE", req, res, {{"id", req.matches[1].str()}});
+        });
     }
 }

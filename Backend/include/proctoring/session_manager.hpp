@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -68,6 +69,7 @@ namespace include::proctoring
         std::unordered_map<uint32_t, RateWindow> rateWindowsByUserId_;
         std::unordered_map<std::string, RateWindow> authRateWindows_;
         AuditChain* auditChain_ = nullptr;
+        std::function<void(const std::string&, const std::string&, const std::string&)> violationAlertCallback_;
 
         void logAudit(const std::string& actor, const std::string& eventType, const std::string& details)
         {
@@ -131,7 +133,12 @@ namespace include::proctoring
             const char* message = "Client IP outside allowed subnet or changed mid-session";
             if (!alreadyLocked)
             {
-                logAudit(storage::readFixedString(next.username, sizeof(next.username)), "VIOLATION_SUBNET", message);
+                const std::string uname = storage::readFixedString(next.username, sizeof(next.username));
+                logAudit(uname, "VIOLATION_SUBNET", message);
+                if (violationAlertCallback_)
+                {
+                    violationAlertCallback_(uname, "SUBNET_MISMATCH", message);
+                }
             }
             core::replyError(job, 403, "SUBNET_BLOCKED", message);
             return false;
@@ -190,6 +197,11 @@ namespace include::proctoring
         SessionManager() = default;
 
         void setAuditChain(AuditChain* chain) { auditChain_ = chain; }
+
+        void setViolationAlertCallback(std::function<void(const std::string&, const std::string&, const std::string&)> cb)
+        {
+            violationAlertCallback_ = std::move(cb);
+        }
 
         void init(const std::string& path)
         {
@@ -470,7 +482,17 @@ namespace include::proctoring
                 if (next.approval_status == STATUS_LOCKED_OUT || next.is_screen_locked != 0)
                     cursorsByUserId_.erase(uid);
 
-                logAudit(storage::readFixedString(next.username, sizeof(next.username)), eventType, reason);
+                const std::string uname = storage::readFixedString(next.username, sizeof(next.username));
+                logAudit(uname, eventType, reason);
+                if (violationAlertCallback_)
+                {
+                    std::string detail = "Student violation (" + reason + ")";
+                    if (payload.contains("file_id"))
+                    {
+                        detail += " on file_id " + std::to_string(fileId);
+                    }
+                    violationAlertCallback_(uname, reason, detail);
+                }
             }
 
             const uint32_t violationCount = next.violation_count;
