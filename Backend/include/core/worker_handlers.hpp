@@ -184,7 +184,7 @@ namespace include::core
             replyJson(job, 200, auditChain.toVerifyJson());
         });
 
-        worker.registerHandler("ADMIN_BLACKLIST_GET", [&](std::shared_ptr<RequestJob> job) {
+        worker.registerHandler("ADMIN_BLACKLIST_GET", [&, linterGuard](std::shared_ptr<RequestJob> job) {
             if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::ADMIN_ONLY))
             {
                 return;
@@ -197,7 +197,7 @@ namespace include::core
             replyJson(job, 200, linterGuard->toRulesJson());
         });
 
-        worker.registerHandler("ADMIN_BLACKLIST_ADD", [&](std::shared_ptr<RequestJob> job) {
+        worker.registerHandler("ADMIN_BLACKLIST_ADD", [&, linterGuard](std::shared_ptr<RequestJob> job) {
             UserRecord* admin = nullptr;
             if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::ADMIN_ONLY, &admin))
             {
@@ -237,7 +237,7 @@ namespace include::core
             });
         });
 
-        worker.registerHandler("ADMIN_BLACKLIST_DELETE", [&](std::shared_ptr<RequestJob> job) {
+        worker.registerHandler("ADMIN_BLACKLIST_DELETE", [&, linterGuard](std::shared_ptr<RequestJob> job) {
             UserRecord* admin = nullptr;
             if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::ADMIN_ONLY, &admin))
             {
@@ -436,7 +436,7 @@ namespace include::core
             replyJson(job, 200, result.data);
         });
 
-        worker.registerHandler("ISSUES_LIST", [&](std::shared_ptr<RequestJob> job) {
+        worker.registerHandler("ISSUES_LIST", [&, issueTriage](std::shared_ptr<RequestJob> job) {
             UserRecord* user = nullptr;
             if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::APPROVED_READ, &user))
             {
@@ -457,7 +457,7 @@ namespace include::core
             replyJson(job, 200, issueTriage->toIssuesJson(includeProctorAlerts, includeClosed));
         });
 
-        worker.registerHandler("ISSUES_CREATE", [&](std::shared_ptr<RequestJob> job) {
+        worker.registerHandler("ISSUES_CREATE", [&, issueTriage](std::shared_ptr<RequestJob> job) {
             UserRecord* user = nullptr;
             if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::APPROVED_MUTATE, &user))
             {
@@ -525,7 +525,7 @@ namespace include::core
             });
         });
 
-        worker.registerHandler("ISSUES_RESOLVE", [&](std::shared_ptr<RequestJob> job) {
+        worker.registerHandler("ISSUES_RESOLVE", [&, issueTriage](std::shared_ptr<RequestJob> job) {
             UserRecord* admin = nullptr;
             if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::ADMIN_ONLY, &admin))
             {
@@ -563,7 +563,7 @@ namespace include::core
             });
         });
 
-        worker.registerHandler("LEADERBOARD_GET", [&](std::shared_ptr<RequestJob> job) {
+        worker.registerHandler("LEADERBOARD_GET", [&, leaderboard](std::shared_ptr<RequestJob> job) {
             if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::APPROVED_READ))
             {
                 return;
