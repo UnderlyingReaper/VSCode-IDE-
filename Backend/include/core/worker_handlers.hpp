@@ -10,8 +10,12 @@
 #include "core/worker_engine.hpp"
 #include "editor/directory_tree.hpp"
 #include "editor/editor_buffer.hpp"
+#include "issues/issue_triage.hpp"
+#include "issues/leaderboard.hpp"
+#include "issues/roster_sorter.hpp"
 #include "proctoring/audit_chain.hpp"
 #include "proctoring/config_manager.hpp"
+#include "proctoring/linter_guard.hpp"
 #include "proctoring/session_manager.hpp"
 
 namespace include::core
@@ -61,7 +65,10 @@ namespace include::core
                                        proctoring::AuditChain& auditChain,
                                        proctoring::SessionManager& sessionManager,
                                        editor::DirectoryTree& directoryTree,
-                                       editor::EditorBufferManager& editorManager)
+                                       editor::EditorBufferManager& editorManager,
+                                       proctoring::LinterGuard* linterGuard = nullptr,
+                                       issues::IssueTriage* issueTriage = nullptr,
+                                       issues::Leaderboard* leaderboard = nullptr)
     {
         worker.registerHandler("PING", [](std::shared_ptr<RequestJob> job) {
             replyJson(job, 200, nlohmann::json{{"status", "alive"}});
@@ -142,6 +149,25 @@ namespace include::core
             sessionManager.handleAdminUserAction(job, configManager.get());
         });
 
+        worker.registerHandler("ADMIN_ROSTER_GET", [&](std::shared_ptr<RequestJob> job) {
+            if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::ADMIN_ONLY))
+            {
+                return;
+            }
+            const auto sortIt = job->params.find("sort_by");
+            const auto orderIt = job->params.find("order");
+            const std::string sortBy = (sortIt != job->params.end()) ? sortIt->second : "";
+            const std::string order = (orderIt != job->params.end()) ? orderIt->second : "";
+            nlohmann::json outJson;
+            std::string errMsg;
+            if (!issues::buildRosterJson(sessionManager.getAllUsers(), sortBy, order, outJson, errMsg))
+            {
+                replyError(job, 400, "VALIDATION_ERROR", errMsg);
+                return;
+            }
+            replyJson(job, 200, outJson);
+        });
+
         worker.registerHandler("ADMIN_AUDIT_GET", [&](std::shared_ptr<RequestJob> job) {
             if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::ADMIN_ONLY))
             {
@@ -158,12 +184,117 @@ namespace include::core
             replyJson(job, 200, auditChain.toVerifyJson());
         });
 
+        worker.registerHandler("ADMIN_BLACKLIST_GET", [&, linterGuard](std::shared_ptr<RequestJob> job) {
+            if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::ADMIN_ONLY))
+            {
+                return;
+            }
+            if (!linterGuard)
+            {
+                replyError(job, 500, "INTERNAL_ERROR", "Linter guard is not initialized");
+                return;
+            }
+            replyJson(job, 200, linterGuard->toRulesJson());
+        });
+
+        worker.registerHandler("ADMIN_BLACKLIST_ADD", [&, linterGuard](std::shared_ptr<RequestJob> job) {
+            UserRecord* admin = nullptr;
+            if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::ADMIN_ONLY, &admin))
+            {
+                return;
+            }
+            if (!linterGuard)
+            {
+                replyError(job, 500, "INTERNAL_ERROR", "Linter guard is not initialized");
+                return;
+            }
+            if (!job->payload.is_object() ||
+                !job->payload.contains("token") || !job->payload.at("token").is_string() ||
+                !job->payload.contains("reason") || !job->payload.at("reason").is_string())
+            {
+                replyError(job, 400, "VALIDATION_ERROR", "Fields 'token' and 'reason' are required strings");
+                return;
+            }
+            BlacklistRecord rec{};
+            std::string errCode;
+            std::string errMsg;
+            const std::string token = job->payload.at("token").get<std::string>();
+            const std::string reason = job->payload.at("reason").get<std::string>();
+            if (!linterGuard->addRule(token, reason, rec, errCode, errMsg))
+            {
+                int status = 400;
+                if (errCode == "CONFLICT") status = 409;
+                else if (errCode == "INTERNAL_ERROR") status = 500;
+                replyError(job, status, errCode, errMsg);
+                return;
+            }
+            auditChain.appendEvent(storage::readFixedString(admin->username, sizeof(admin->username)),
+                                   "BLACKLIST_ADDED",
+                                   storage::readFixedString(rec.token, sizeof(rec.token)));
+            replyJson(job, 201, nlohmann::json{
+                {"ok", true},
+                {"rule", proctoring::LinterGuard::ruleToJson(rec)}
+            });
+        });
+
+        worker.registerHandler("ADMIN_BLACKLIST_DELETE", [&, linterGuard](std::shared_ptr<RequestJob> job) {
+            UserRecord* admin = nullptr;
+            if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::ADMIN_ONLY, &admin))
+            {
+                return;
+            }
+            if (!linterGuard)
+            {
+                replyError(job, 500, "INTERNAL_ERROR", "Linter guard is not initialized");
+                return;
+            }
+            auto it = job->pathParams.find("id");
+            uint32_t tokenId = 0;
+            if (it == job->pathParams.end() || !detail::parseUint32String(it->second, tokenId))
+            {
+                replyError(job, 400, "VALIDATION_ERROR", "Path parameter 'id' (uint32) is required");
+                return;
+            }
+            BlacklistRecord rec{};
+            std::string errCode;
+            std::string errMsg;
+            if (!linterGuard->deactivateRule(tokenId, rec, errCode, errMsg))
+            {
+                int status = (errCode == "NOT_FOUND") ? 404 : 500;
+                replyError(job, status, errCode, errMsg);
+                return;
+            }
+            const uint32_t outId = rec.token_id;
+            auditChain.appendEvent(storage::readFixedString(admin->username, sizeof(admin->username)),
+                                   "BLACKLIST_DISABLED",
+                                   storage::readFixedString(rec.token, sizeof(rec.token)));
+            replyJson(job, 200, nlohmann::json{
+                {"ok", true},
+                {"token_id", outId},
+                {"is_active", false}
+            });
+        });
+
         worker.registerHandler("FILES_TREE", [&](std::shared_ptr<RequestJob> job) {
             if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::APPROVED_READ))
             {
                 return;
             }
-            replyJson(job, 200, directoryTree.toTreeJson());
+            nlohmann::json tree = directoryTree.toTreeJson();
+            const auto sortIt = job->params.find("sort_by");
+            const auto orderIt = job->params.find("order");
+            if (sortIt != job->params.end() || orderIt != job->params.end())
+            {
+                const std::string sortBy = (sortIt != job->params.end()) ? sortIt->second : "";
+                const std::string order = (orderIt != job->params.end()) ? orderIt->second : "";
+                std::string errMsg;
+                if (!issues::sortFileTreeJson(tree["root"], sortBy, order, errMsg))
+                {
+                    replyError(job, 400, "VALIDATION_ERROR", errMsg);
+                    return;
+                }
+            }
+            replyJson(job, 200, tree);
         });
 
         worker.registerHandler("FILES_CREATE", [&](std::shared_ptr<RequestJob> job) {
@@ -303,6 +434,146 @@ namespace include::core
                 return;
             }
             replyJson(job, 200, result.data);
+        });
+
+        worker.registerHandler("ISSUES_LIST", [&, issueTriage](std::shared_ptr<RequestJob> job) {
+            UserRecord* user = nullptr;
+            if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::APPROVED_READ, &user))
+            {
+                return;
+            }
+            if (!issueTriage)
+            {
+                replyError(job, 500, "INTERNAL_ERROR", "Issue triage is not initialized");
+                return;
+            }
+            bool includeClosed = false;
+            auto it = job->params.find("include_closed");
+            if (it != job->params.end() && (it->second == "true" || it->second == "1"))
+            {
+                includeClosed = true;
+            }
+            const bool includeProctorAlerts = (user->role == ROLE_ADMIN);
+            replyJson(job, 200, issueTriage->toIssuesJson(includeProctorAlerts, includeClosed));
+        });
+
+        worker.registerHandler("ISSUES_CREATE", [&, issueTriage](std::shared_ptr<RequestJob> job) {
+            UserRecord* user = nullptr;
+            if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::APPROVED_MUTATE, &user))
+            {
+                return;
+            }
+            if (!issueTriage)
+            {
+                replyError(job, 500, "INTERNAL_ERROR", "Issue triage is not initialized");
+                return;
+            }
+            if (!job->payload.is_object() ||
+                !job->payload.contains("title") || !job->payload.at("title").is_string())
+            {
+                replyError(job, 400, "VALIDATION_ERROR", "Field 'title' (string) is required");
+                return;
+            }
+            const std::string title = job->payload.at("title").get<std::string>();
+            std::string body;
+            if (job->payload.contains("body"))
+            {
+                if (!job->payload.at("body").is_string())
+                {
+                    replyError(job, 400, "VALIDATION_ERROR", "Field 'body' must be a string");
+                    return;
+                }
+                body = job->payload.at("body").get<std::string>();
+            }
+            int severity = 50;
+            if (job->payload.contains("severity"))
+            {
+                if (!job->payload.at("severity").is_number_integer())
+                {
+                    replyError(job, 400, "VALIDATION_ERROR", "Field 'severity' must be an integer");
+                    return;
+                }
+                const int64_t raw = job->payload.at("severity").get<int64_t>();
+                if (raw < 1) severity = 1;
+                else if (raw > 100) severity = 100;
+                else severity = static_cast<int>(raw);
+            }
+            bool syncGithub = false;
+            if (job->payload.contains("sync_github"))
+            {
+                if (!job->payload.at("sync_github").is_boolean())
+                {
+                    replyError(job, 400, "VALIDATION_ERROR", "Field 'sync_github' must be a boolean");
+                    return;
+                }
+                syncGithub = job->payload.at("sync_github").get<bool>();
+            }
+
+            const std::string author = storage::readFixedString(user->username, sizeof(user->username));
+            IssueRecord rec{};
+            std::string errMsg;
+            if (!issueTriage->createIssue(author, title, body, severity, false, syncGithub, configManager.get(), rec, errMsg))
+            {
+                const int status = (errMsg.find("Failed") == 0) ? 500 : 400;
+                replyError(job, status, status == 500 ? "INTERNAL_ERROR" : "VALIDATION_ERROR", errMsg);
+                return;
+            }
+            auditChain.appendEvent(author, "ISSUE_CREATED", storage::readFixedString(rec.title, sizeof(rec.title)));
+            replyJson(job, 201, nlohmann::json{
+                {"ok", true},
+                {"issue", issues::IssueTriage::issueToJson(rec)}
+            });
+        });
+
+        worker.registerHandler("ISSUES_RESOLVE", [&, issueTriage](std::shared_ptr<RequestJob> job) {
+            UserRecord* admin = nullptr;
+            if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::ADMIN_ONLY, &admin))
+            {
+                return;
+            }
+            if (!issueTriage)
+            {
+                replyError(job, 500, "INTERNAL_ERROR", "Issue triage is not initialized");
+                return;
+            }
+            auto it = job->pathParams.find("id");
+            uint32_t issueId = 0;
+            if (it == job->pathParams.end() || !detail::parseUint32String(it->second, issueId))
+            {
+                replyError(job, 400, "VALIDATION_ERROR", "Path parameter 'id' (uint32) is required");
+                return;
+            }
+            IssueRecord rec{};
+            std::string errCode;
+            std::string errMsg;
+            if (!issueTriage->resolveIssue(issueId, rec, errCode, errMsg))
+            {
+                const int status = (errCode == "NOT_FOUND") ? 404 : 500;
+                replyError(job, status, errCode, errMsg);
+                return;
+            }
+            const uint32_t outId = rec.issue_id;
+            auditChain.appendEvent(storage::readFixedString(admin->username, sizeof(admin->username)),
+                                   "ISSUE_RESOLVED",
+                                   "Issue #" + std::to_string(outId));
+            replyJson(job, 200, nlohmann::json{
+                {"ok", true},
+                {"issue_id", outId},
+                {"is_open", false}
+            });
+        });
+
+        worker.registerHandler("LEADERBOARD_GET", [&, leaderboard](std::shared_ptr<RequestJob> job) {
+            if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::APPROVED_READ))
+            {
+                return;
+            }
+            if (!leaderboard)
+            {
+                replyError(job, 500, "INTERNAL_ERROR", "Leaderboard is not initialized");
+                return;
+            }
+            replyJson(job, 200, leaderboard->toJson());
         });
     }
 }
