@@ -11,6 +11,8 @@
 #include "editor/directory_tree.hpp"
 #include "editor/editor_buffer.hpp"
 #include "issues/issue_triage.hpp"
+#include "issues/leaderboard.hpp"
+#include "issues/roster_sorter.hpp"
 #include "proctoring/audit_chain.hpp"
 #include "proctoring/config_manager.hpp"
 #include "proctoring/linter_guard.hpp"
@@ -65,7 +67,8 @@ namespace include::core
                                        editor::DirectoryTree& directoryTree,
                                        editor::EditorBufferManager& editorManager,
                                        proctoring::LinterGuard* linterGuard = nullptr,
-                                       issues::IssueTriage* issueTriage = nullptr)
+                                       issues::IssueTriage* issueTriage = nullptr,
+                                       issues::Leaderboard* leaderboard = nullptr)
     {
         worker.registerHandler("PING", [](std::shared_ptr<RequestJob> job) {
             replyJson(job, 200, nlohmann::json{{"status", "alive"}});
@@ -144,6 +147,25 @@ namespace include::core
 
         worker.registerHandler("ADMIN_USER_ACTION", [&](std::shared_ptr<RequestJob> job) {
             sessionManager.handleAdminUserAction(job, configManager.get());
+        });
+
+        worker.registerHandler("ADMIN_ROSTER_GET", [&](std::shared_ptr<RequestJob> job) {
+            if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::ADMIN_ONLY))
+            {
+                return;
+            }
+            const auto sortIt = job->params.find("sort_by");
+            const auto orderIt = job->params.find("order");
+            const std::string sortBy = (sortIt != job->params.end()) ? sortIt->second : "";
+            const std::string order = (orderIt != job->params.end()) ? orderIt->second : "";
+            nlohmann::json outJson;
+            std::string errMsg;
+            if (!issues::buildRosterJson(sessionManager.getAllUsers(), sortBy, order, outJson, errMsg))
+            {
+                replyError(job, 400, "VALIDATION_ERROR", errMsg);
+                return;
+            }
+            replyJson(job, 200, outJson);
         });
 
         worker.registerHandler("ADMIN_AUDIT_GET", [&](std::shared_ptr<RequestJob> job) {
@@ -258,7 +280,21 @@ namespace include::core
             {
                 return;
             }
-            replyJson(job, 200, directoryTree.toTreeJson());
+            nlohmann::json tree = directoryTree.toTreeJson();
+            const auto sortIt = job->params.find("sort_by");
+            const auto orderIt = job->params.find("order");
+            if (sortIt != job->params.end() || orderIt != job->params.end())
+            {
+                const std::string sortBy = (sortIt != job->params.end()) ? sortIt->second : "";
+                const std::string order = (orderIt != job->params.end()) ? orderIt->second : "";
+                std::string errMsg;
+                if (!issues::sortFileTreeJson(tree["root"], sortBy, order, errMsg))
+                {
+                    replyError(job, 400, "VALIDATION_ERROR", errMsg);
+                    return;
+                }
+            }
+            replyJson(job, 200, tree);
         });
 
         worker.registerHandler("FILES_CREATE", [&](std::shared_ptr<RequestJob> job) {
@@ -525,6 +561,19 @@ namespace include::core
                 {"issue_id", outId},
                 {"is_open", false}
             });
+        });
+
+        worker.registerHandler("LEADERBOARD_GET", [&](std::shared_ptr<RequestJob> job) {
+            if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::APPROVED_READ))
+            {
+                return;
+            }
+            if (!leaderboard)
+            {
+                replyError(job, 500, "INTERNAL_ERROR", "Leaderboard is not initialized");
+                return;
+            }
+            replyJson(job, 200, leaderboard->toJson());
         });
     }
 }

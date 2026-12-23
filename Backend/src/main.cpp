@@ -13,6 +13,7 @@
 #include "editor/directory_tree.hpp"
 #include "editor/editor_buffer.hpp"
 #include "issues/issue_triage.hpp"
+#include "issues/leaderboard.hpp"
 #include "proctoring/audit_chain.hpp"
 #include "proctoring/config_manager.hpp"
 #include "proctoring/linter_guard.hpp"
@@ -93,6 +94,13 @@ int main()
     include::proctoring::SessionManager sessionManager;
     sessionManager.init((dataDir / "users.bin").string());
     sessionManager.setAuditChain(&auditChain);
+
+    include::issues::Leaderboard leaderboard;
+    leaderboard.rebuild(sessionManager.getAllUsers());
+    sessionManager.setUserUpdatedCallback([&leaderboard](const UserRecord& user) {
+        leaderboard.upsertStudent(user);
+    });
+
     sessionManager.setViolationAlertCallback([&issueTriage](const std::string& username,
                                                             const std::string& reason,
                                                             const std::string& details) {
@@ -110,7 +118,7 @@ int main()
     httplib::Server server;
 
     include::core::registerWorkerHandlers(worker, configManager, auditChain, sessionManager,
-                                          directoryTree, editorManager, &linterGuard, &issueTriage);
+                                          directoryTree, editorManager, &linterGuard, &issueTriage, &leaderboard);
     include::core::setupRoutes(server, queue);
 
     gServer.store(&server);

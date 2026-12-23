@@ -70,6 +70,7 @@ namespace include::proctoring
         std::unordered_map<std::string, RateWindow> authRateWindows_;
         AuditChain* auditChain_ = nullptr;
         std::function<void(const std::string&, const std::string&, const std::string&)> violationAlertCallback_;
+        std::function<void(const UserRecord&)> userUpdatedCallback_;
 
         void logAudit(const std::string& actor, const std::string& eventType, const std::string& details)
         {
@@ -140,6 +141,10 @@ namespace include::proctoring
                     violationAlertCallback_(uname, "SUBNET_MISMATCH", message);
                 }
             }
+            if (userUpdatedCallback_)
+            {
+                userUpdatedCallback_(next);
+            }
             core::replyError(job, 403, "SUBNET_BLOCKED", message);
             return false;
         }
@@ -201,6 +206,28 @@ namespace include::proctoring
         void setViolationAlertCallback(std::function<void(const std::string&, const std::string&, const std::string&)> cb)
         {
             violationAlertCallback_ = std::move(cb);
+        }
+
+        void setUserUpdatedCallback(std::function<void(const UserRecord&)> cb)
+        {
+            userUpdatedCallback_ = std::move(cb);
+        }
+
+        bool updateStudentStats(uint32_t userId, uint32_t passedTestsDelta, uint32_t linesCommittedDelta)
+        {
+            if (userId >= users_.size()) return false;
+            if (users_[userId].role != ROLE_STUDENT) return false;
+
+            UserRecord next = users_[userId];
+            next.passed_tests += passedTestsDelta;
+            next.lines_committed += linesCommittedDelta;
+            if (!persistUserUpdate(userId, next)) return false;
+
+            if (userUpdatedCallback_)
+            {
+                userUpdatedCallback_(next);
+            }
+            return true;
         }
 
         void init(const std::string& path)
@@ -493,6 +520,10 @@ namespace include::proctoring
                     }
                     violationAlertCallback_(uname, reason, detail);
                 }
+                if (userUpdatedCallback_)
+                {
+                    userUpdatedCallback_(next);
+                }
             }
 
             const uint32_t violationCount = next.violation_count;
@@ -698,6 +729,10 @@ namespace include::proctoring
             usernameToId_[username] = storedIdx;
 
             const std::string token = issueSessionToken(rec);
+            if (userUpdatedCallback_)
+            {
+                userUpdatedCallback_(rec);
+            }
             logAudit(username, "AUTH_REGISTER", "Student account registered");
             core::replyJson(job, 201, nlohmann::json{
                 {"ok", true},

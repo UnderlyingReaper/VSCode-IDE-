@@ -165,6 +165,9 @@ namespace include::core
         server.Put("/admin/config", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "ADMIN_CONFIG_PUT", req, res);
         });
+        server.Get("/admin/roster", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "ADMIN_ROSTER_GET", req, res);
+        });
         server.Post("/admin/users/action", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "ADMIN_USER_ACTION", req, res);
         });
@@ -212,6 +215,9 @@ namespace include::core
         });
         server.Post(R"(/api/issues/(\d+)/resolve)", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "ISSUES_RESOLVE", req, res, {{"id", req.matches[1].str()}});
+        });
+        server.Get("/api/leaderboard", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "LEADERBOARD_GET", req, res);
         });
     }
 }
