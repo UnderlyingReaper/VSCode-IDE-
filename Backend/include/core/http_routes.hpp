@@ -174,6 +174,15 @@ namespace include::core
         server.Get("/admin/audit/verify", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "ADMIN_AUDIT_VERIFY", req, res);
         });
+        server.Get("/admin/blacklist", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "ADMIN_BLACKLIST_GET", req, res);
+        });
+        server.Post("/admin/blacklist", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "ADMIN_BLACKLIST_ADD", req, res);
+        });
+        server.Delete(R"(/admin/blacklist/(\d+))", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "ADMIN_BLACKLIST_DELETE", req, res, {{"id", req.matches[1].str()}});
+        });
 
         // Phase 2 Workspace Explorer & Multi-User Editor (Person A)
         server.Get("/api/files/tree", [&queue](const httplib::Request& req, httplib::Response& res) {

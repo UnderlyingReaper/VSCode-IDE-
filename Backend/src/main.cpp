@@ -14,6 +14,7 @@
 #include "editor/editor_buffer.hpp"
 #include "proctoring/audit_chain.hpp"
 #include "proctoring/config_manager.hpp"
+#include "proctoring/linter_guard.hpp"
 #include "proctoring/session_manager.hpp"
 
 namespace
@@ -82,6 +83,9 @@ int main()
     include::proctoring::AuditChain auditChain;
     auditChain.init((dataDir / "audit.bin").string());
 
+    include::proctoring::LinterGuard linterGuard;
+    linterGuard.init((dataDir / "blacklist.bin").string());
+
     include::proctoring::SessionManager sessionManager;
     sessionManager.init((dataDir / "users.bin").string());
     sessionManager.setAuditChain(&auditChain);
@@ -97,7 +101,7 @@ int main()
     httplib::Server server;
 
     include::core::registerWorkerHandlers(worker, configManager, auditChain, sessionManager,
-                                          directoryTree, editorManager);
+                                          directoryTree, editorManager, &linterGuard);
     include::core::setupRoutes(server, queue);
 
     gServer.store(&server);
