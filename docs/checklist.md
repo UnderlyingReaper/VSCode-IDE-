@@ -13,8 +13,8 @@
 | **Phase 0** | Repo Setup, CMake/WSL Toolchain & `docs/` Spec Suite | A + B | **Mostly Complete** *(both machines verified; joint spec review pending)* |
 | **Phase 1** | Single-Worker HTTP Pipeline, `"CFRG"` Binary I/O, Config & Core Auth | A + B | **Complete** |
 | **Phase 2** | 2D Buffer, Undo Stack, N-ary Directory Tree, Lockout & Audit Chain | A + B | **Complete** *(Person A & Person B Complete)* |
-| **Phase 3** | Bloom Filter Linter, Sandboxed `g++`, BST IntelliSense & `#include` Graphs | A + B | Not Started |
-| **Phase 4** | Max-Heap Issues, GitHub Sync, Merge Sort, Scoreboard & Bot Load | B + A | Not Started |
+| **Phase 3** | Bloom Filter Linter, Sandboxed `g++`, BST IntelliSense & `#include` Graphs | A + B | **In Progress** *(Person B Complete; Person A Pending)* |
+| **Phase 4** | Max-Heap Issues, GitHub Sync, Merge Sort, Scoreboard & Bot Load | B + A | **In Progress** *(Person B Complete; Person A Pending)* |
 | **Phase 5** | React + TypeScript + Tailwind + Monaco Web IDE (`Frontend/`) | A + B | Not Started |
 | **Phase 6** | Security Verification (`SEC-01..08`), Azure 2-Tier Deploy & Viva Defense | A + B | Not Started |
 | **Phase 7** | Optional Stretch (`#14` Skip List & `#15` Huffman Coding) | Stretch | Deferred Until Phases 1–6 Pass |
@@ -35,12 +35,12 @@ Your instructor allows **C++17 STL** (so `Backend/include/dsa/` is removed) and 
 - [ ] **7. DFS** (`std::unordered_map` graph + `std::stack` Circular `#include` & Safe-Delete Guard) — *Person A (Phase 3)*
 - [ ] **8. Hash Table** (`std::unordered_map` Auth Sessions, Screen-Lock, Live Cursors, Rate Limiter & Watch Window) — *Person B* *(Phase 1 Auth/Rate-Limit Done; Phase 2 Lockout/Cursors Done; Phase 3 Watch Window Pending)*
 - [x] **9. Doubly Linked List** (`std::list` Tamper-Evident Commit & Proctor Audit Chain with Rolling Hash) — *Person B (Phase 2)*
-- [ ] **10. Max-Heap** (`std::priority_queue` Issues & TA Proctor Alert Triage `1–100` severity) — *Person B (Phase 4)*
-- [ ] **11. Merge Sort** (`mergeSort()` template / `std::stable_sort` for TA Roster & File Explorer) — *Person B (Phase 4)*
-- [ ] **12. Bloom Filter** (`std::bitset<8192>` + 3 Hashes + Exact Set Confirm for Banned STL/Network Guard) — *Person B (Phase 3)*
+- [x] **10. Max-Heap** (`std::priority_queue` Issues & TA Proctor Alert Triage `1–100` severity) — *Person B (Phase 4)*
+- [x] **11. Merge Sort** (`mergeSort()` template / `std::stable_sort` for TA Roster & File Explorer) — *Person B (Phase 4)*
+- [x] **12. Bloom Filter** (`std::bitset<8192>` + 3 Hashes + Exact Set Confirm for Banned STL/Network Guard) — *Person B (Phase 3)*
 
 ### Recommended Safety Buffer (13 / 13 — High ROI, Very Easy)
-- [ ] **13. [OPTIONAL BUFFER — RECOMMENDED] Ordered Tree Leaderboard** (`std::set<ScoreEntry>` ranking students by passed tests & lines committed) — *Person B (Phase 4)*
+- [x] **13. [OPTIONAL BUFFER — RECOMMENDED] Ordered Tree Leaderboard** (`std::set<ScoreEntry>` ranking students by passed tests & lines committed) — *Person B (Phase 4)*
 
 ### Low-Priority Stretch Goals (14–15 — NOT REQUIRED, Skip Unless Early!)
 - [ ] **14. [OPTIONAL — LOW PRIORITY] Skip List** (`edits.log` + `edits.idx` Time-Travel Playback Slider & `gdb -batch` trace injection) — *Phase 7 Stretch*
@@ -148,11 +148,11 @@ Your instructor allows **C++17 STL** (so `Backend/include/dsa/` is removed) and 
   - **BFS (#6):** Wire `GET /api/deps/blast-radius?file_id=...&hops=...` using `std::queue` to list affected dependent files within $N$ hops.
 
 ### Person B Tasks (Aashir — `Backend/include/proctoring/`)
-- [ ] Implement **DSA #12 — Bloom Filter Banned-Token Guard (`Backend/data/blacklist.bin`)** in `Backend/include/proctoring/linter_guard.hpp`:
+- [x] Implement **DSA #12 — Bloom Filter Banned-Token Guard (`Backend/data/blacklist.bin`)** in `Backend/include/proctoring/linter_guard.hpp`:
   - Seed `blacklist.bin` on first boot with `std::stack`, `std::priority_queue`, `<stack>`, `<queue>`, `<sys/socket.h>`, `<netinet/in.h>`, `system(`, `popen(`, `fork(`.
   - Build `std::bitset<8192>` with 3 hash seeds + exact `std::unordered_set<std::string>` confirmation.
   - Expose `scanSourceCode()` blocking `POST /api/compile` with `linter_blocked: true` and offending line/reason when `strict_dsa_linter_enabled == true` (or `enforce_subnet_network_lock == true` for network/process tokens).
-- [ ] Wire `GET /admin/blacklist`, `POST /admin/blacklist`, and `DELETE /admin/blacklist/:id` (rebuilding `std::bitset<8192>` when a token is deactivated).
+- [x] Wire `GET /admin/blacklist`, `POST /admin/blacklist`, and `DELETE /admin/blacklist/:id` (rebuilding `std::bitset<8192>` when a token is deactivated).
 
 ### Phase 3 Integration & Verification Check
 - [ ] Write `#include <stack>` in `hello.cpp` -> verify `POST /api/compile` is blocked by the Bloom Filter when `strict_dsa_linter_enabled` is ON, and compiles cleanly when toggled OFF.
@@ -165,13 +165,13 @@ Your instructor allows **C++17 STL** (so `Backend/include/dsa/` is removed) and 
 ## Phase 4: Max-Heap Issues, GitHub Sync, Merge Sort, Scoreboard & Bot Load
 
 ### Person B Tasks (Aashir — `Backend/include/issues/`)
-- [ ] Implement **DSA #10 — Max-Heap Issues & TA Alert Triage (`Backend/data/issues.bin`)** in `Backend/include/issues/issue_triage.hpp`:
+- [x] Implement **DSA #10 — Max-Heap Issues & TA Alert Triage (`Backend/data/issues.bin`)** in `Backend/include/issues/issue_triage.hpp`:
   - Store open code issues and auto-generated proctor alerts (`is_proctor_alert = 1`, `severity = 95`) in `std::priority_queue<IssueRecord, std::vector<IssueRecord>, SeverityComparator>`.
   - Wire `GET /api/issues` (stripping `is_proctor_alert == 1` for `ROLE_STUDENT`), `POST /api/issues`, and `POST /api/issues/:id/resolve` (`ROLE_ADMIN`).
-- [ ] Implement **Optional GitHub Issues REST Mirroring** when `github_sync_and_bots_mode > 0`, `github_pat`, and `github_repo_slug` are set (securely via HTTPS without exposing PAT in CLI args), saving `github_issue_number` in `issues.bin`.
-- [ ] Implement **DSA #11 — Merge Sort Roster & Explorer Sorter** in `Backend/include/issues/roster_sorter.hpp`:
+- [x] Implement **Optional GitHub Issues REST Mirroring** when `github_sync_and_bots_mode > 0`, `github_pat`, and `github_repo_slug` are set (securely via HTTPS without exposing PAT in CLI args), saving `github_issue_number` in `issues.bin`.
+- [x] Implement **DSA #11 — Merge Sort Roster & Explorer Sorter** in `Backend/include/issues/roster_sorter.hpp`:
   - Write template `mergeSort(std::vector<T>& arr, Compare cmp)` sorting `GET /admin/roster` by `username`, `violations`, `lines_committed`, or `passed_tests`, and supporting `GET /api/files/tree` sorting.
-- [ ] Implement **DSA #13 [RECOMMENDED BUFFER] — Live Scoreboard (`std::set`)** in `Backend/include/issues/leaderboard.hpp`:
+- [x] Implement **DSA #13 [RECOMMENDED BUFFER] — Live Scoreboard (`std::set`)** in `Backend/include/issues/leaderboard.hpp`:
   - Rank students by `(passed_tests DESC, lines_committed DESC, username ASC)` and expose `GET /api/leaderboard`.
 
 ### Person A Tasks (Abdullah — Integration & Load Bot Mode)
