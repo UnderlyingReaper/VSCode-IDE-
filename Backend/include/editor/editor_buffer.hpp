@@ -1,8 +1,10 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <stack>
 #include <string>
 #include <unordered_map>
@@ -31,7 +33,9 @@ namespace include::editor
     struct EditDelta
     {
         uint32_t fileId = 0;
-        std::vector<std::string> previousLines;
+        size_t startRow = 0;
+        std::vector<std::string> removedLines;
+        size_t insertedCount = 0;
     };
 
     struct EditResult
@@ -45,6 +49,9 @@ namespace include::editor
 
     class EditorBufferManager
     {
+    public:
+        static constexpr size_t MAX_UNDO_DEPTH = 50;
+
     private:
         std::unordered_map<uint32_t, FileBuffer> _buffers;
         std::unordered_map<std::string, std::unordered_map<uint32_t, std::stack<EditDelta>>> _undoStacks;
@@ -80,6 +87,117 @@ namespace include::editor
             return out;
         }
 
+        static EditDelta computeLineDelta(uint32_t fileId,
+                                          const std::vector<std::string>& oldLines,
+                                          const std::vector<std::string>& newLines)
+        {
+            size_t prefix = 0;
+            const size_t minSize = std::min(oldLines.size(), newLines.size());
+            while (prefix < minSize && oldLines[prefix] == newLines[prefix])
+            {
+                ++prefix;
+            }
+
+            size_t suffix = 0;
+            while (suffix < (oldLines.size() - prefix) &&
+                   suffix < (newLines.size() - prefix) &&
+                   oldLines[oldLines.size() - 1 - suffix] == newLines[newLines.size() - 1 - suffix])
+            {
+                ++suffix;
+            }
+
+            EditDelta delta;
+            delta.fileId = fileId;
+            delta.startRow = prefix;
+            for (size_t i = prefix; i < oldLines.size() - suffix; ++i)
+            {
+                delta.removedLines.push_back(oldLines[i]);
+            }
+            delta.insertedCount = newLines.size() - prefix - suffix;
+            return delta;
+        }
+
+        static std::vector<std::string> applyInverseDelta(const std::vector<std::string>& currentLines,
+                                                          const EditDelta& delta)
+        {
+            std::vector<std::string> nextLines = currentLines;
+            const size_t start = std::min(delta.startRow, nextLines.size());
+            const size_t eraseEnd = std::min(start + delta.insertedCount, nextLines.size());
+            nextLines.erase(nextLines.begin() + static_cast<std::ptrdiff_t>(start),
+                            nextLines.begin() + static_cast<std::ptrdiff_t>(eraseEnd));
+            nextLines.insert(nextLines.begin() + static_cast<std::ptrdiff_t>(start),
+                             delta.removedLines.begin(),
+                             delta.removedLines.end());
+            if (nextLines.empty())
+                nextLines.push_back("");
+            return nextLines;
+        }
+
+        static void pushBounded(std::stack<EditDelta>& st, EditDelta delta)
+        {
+            st.push(std::move(delta));
+            if (st.size() <= MAX_UNDO_DEPTH) return;
+
+            std::vector<EditDelta> items;
+            items.reserve(st.size());
+            while (!st.empty())
+            {
+                items.push_back(std::move(st.top()));
+                st.pop();
+            }
+            // items.back() is the oldest (bottom-most) entry; keep the newest MAX_UNDO_DEPTH entries.
+            for (size_t i = MAX_UNDO_DEPTH; i > 0; --i)
+            {
+                st.push(std::move(items[i - 1]));
+            }
+        }
+
+        void adjustOtherUsersStacks(uint32_t fileId,
+                                    const std::string& actingUser,
+                                    size_t editRow,
+                                    int64_t lineDelta)
+        {
+            if (lineDelta == 0) return;
+
+            for (auto& [user, fileMap] : _undoStacks)
+            {
+                if (user == actingUser) continue;
+                auto stackIt = fileMap.find(fileId);
+                if (stackIt == fileMap.end() || stackIt->second.empty()) continue;
+
+                std::stack<EditDelta>& st = stackIt->second;
+                std::vector<EditDelta> items;
+                items.reserve(st.size());
+                while (!st.empty())
+                {
+                    items.push_back(std::move(st.top()));
+                    st.pop();
+                }
+
+                for (auto& d : items)
+                {
+                    if (lineDelta > 0)
+                    {
+                        if (d.startRow >= editRow)
+                            d.startRow += static_cast<size_t>(lineDelta);
+                    }
+                    else
+                    {
+                        const size_t removed = static_cast<size_t>(-lineDelta);
+                        if (d.startRow >= editRow + removed)
+                            d.startRow -= removed;
+                        else if (d.startRow > editRow)
+                            d.startRow = editRow;
+                    }
+                }
+
+                for (size_t i = items.size(); i > 0; --i)
+                {
+                    st.push(std::move(items[i - 1]));
+                }
+            }
+        }
+
         FileBuffer* getOrLoadBuffer(uint32_t fileId, const DirectoryTree& tree)
         {
             const FileRecord* rec = tree.findRecord(fileId);
@@ -101,21 +219,57 @@ namespace include::editor
             return &insertedIt->second;
         }
 
-        bool flushToDisk(const FileBuffer& buf, DirectoryTree& tree, uint32_t& outBytes)
+        bool flushLinesToDisk(uint32_t fileId,
+                              const std::vector<std::string>& linesToWrite,
+                              DirectoryTree& tree,
+                              uint32_t& outBytes)
         {
-            const std::filesystem::path path = tree.resolveFilePath(buf.fileId);
+            const std::filesystem::path path = tree.resolveFilePath(fileId);
             if (path.empty()) return false;
 
-            const std::string content = joinLines(buf.lines);
-            std::ofstream out(path, std::ios::binary | std::ios::trunc);
-            if (!out.is_open()) return false;
-            if (!content.empty())
-                out.write(content.data(), static_cast<std::streamsize>(content.size()));
-            out.flush();
-            if (!out.good()) return false;
+            std::error_code ec;
+            if (std::filesystem::is_directory(path, ec)) return false;
+
+            bool hadOriginal = false;
+            std::string originalContent;
+            if (std::filesystem::exists(path, ec))
+            {
+                std::ifstream prev(path, std::ios::binary);
+                if (prev.is_open())
+                {
+                    originalContent.assign(std::istreambuf_iterator<char>(prev),
+                                           std::istreambuf_iterator<char>());
+                    hadOriginal = true;
+                }
+            }
+
+            const std::string content = joinLines(linesToWrite);
+            {
+                std::ofstream out(path, std::ios::binary | std::ios::trunc);
+                if (!out.is_open()) return false;
+                if (!content.empty())
+                    out.write(content.data(), static_cast<std::streamsize>(content.size()));
+                out.flush();
+                if (!out.good()) return false;
+            }
 
             outBytes = static_cast<uint32_t>(content.size());
-            return tree.updateFileStats(buf.fileId, static_cast<uint32_t>(buf.lines.size()), outBytes);
+            if (!tree.updateFileStats(fileId, static_cast<uint32_t>(linesToWrite.size()), outBytes))
+            {
+                if (hadOriginal)
+                {
+                    std::ofstream rollback(path, std::ios::binary | std::ios::trunc);
+                    if (rollback.is_open())
+                    {
+                        if (!originalContent.empty())
+                            rollback.write(originalContent.data(), static_cast<std::streamsize>(originalContent.size()));
+                        rollback.flush();
+                    }
+                }
+                return false;
+            }
+
+            return true;
         }
 
     public:
@@ -126,6 +280,21 @@ namespace include::editor
             {
                 if (rec.is_deleted == 0 && rec.is_folder == 0)
                     getOrLoadBuffer(rec.file_id, tree);
+            }
+        }
+
+        const std::unordered_map<uint32_t, FileBuffer>& getAllBuffers() const
+        {
+            return _buffers;
+        }
+
+        void evictFile(uint32_t fileId)
+        {
+            _buffers.erase(fileId);
+            for (auto& [user, fileMap] : _undoStacks)
+            {
+                (void)user;
+                fileMap.erase(fileId);
             }
         }
 
@@ -178,6 +347,8 @@ namespace include::editor
 
             const std::string op = payload.at("op").get<std::string>();
             std::vector<std::string> nextLines = buf->lines;
+            EditDelta delta;
+            delta.fileId = fileId;
 
             if (op == "REPLACE_FILE_LINES")
             {
@@ -202,6 +373,7 @@ namespace include::editor
                 }
                 if (nextLines.empty())
                     nextLines.push_back("");
+                delta = computeLineDelta(fileId, buf->lines, nextLines);
             }
             else if (op == "SET_LINE" || op == "INSERT_LINE" || op == "DELETE_LINE")
             {
@@ -239,7 +411,11 @@ namespace include::editor
                         res.errorMessage = "Invalid 'row' or missing 'text'";
                         return res;
                     }
-                    nextLines[static_cast<size_t>(row)] = std::move(text);
+                    const size_t r = static_cast<size_t>(row);
+                    delta.startRow = r;
+                    delta.removedLines = {nextLines[r]};
+                    delta.insertedCount = 1;
+                    nextLines[r] = std::move(text);
                 }
                 else if (op == "INSERT_LINE")
                 {
@@ -251,6 +427,10 @@ namespace include::editor
                         res.errorMessage = "Invalid 'row' or missing 'text'";
                         return res;
                     }
+                    const size_t r = static_cast<size_t>(row);
+                    delta.startRow = r;
+                    delta.removedLines.clear();
+                    delta.insertedCount = 1;
                     nextLines.insert(nextLines.begin() + row, std::move(text));
                 }
                 else
@@ -262,9 +442,19 @@ namespace include::editor
                         res.errorMessage = "Invalid 'row' for DELETE_LINE";
                         return res;
                     }
+                    const size_t r = static_cast<size_t>(row);
+                    delta.startRow = r;
+                    delta.removedLines = {nextLines[r]};
                     nextLines.erase(nextLines.begin() + row);
                     if (nextLines.empty())
+                    {
                         nextLines.push_back("");
+                        delta.insertedCount = 1;
+                    }
+                    else
+                    {
+                        delta.insertedCount = 0;
+                    }
                 }
             }
             else
@@ -275,18 +465,24 @@ namespace include::editor
                 return res;
             }
 
-            _undoStacks[username][fileId].push(EditDelta{fileId, buf->lines});
-            buf->lines = std::move(nextLines);
-            buf->version += 1;
-
+            // Write-first: persist workspace file + files.bin BEFORE mutating RAM, version, or undo stack.
             uint32_t sizeBytes = 0;
-            if (!flushToDisk(*buf, tree, sizeBytes))
+            if (!flushLinesToDisk(fileId, nextLines, tree, sizeBytes))
             {
                 res.httpStatus = 500;
                 res.errorCode = "INTERNAL_ERROR";
                 res.errorMessage = "Failed to flush buffer to disk";
                 return res;
             }
+
+            const size_t editRow = delta.startRow;
+            const int64_t lineDelta =
+                static_cast<int64_t>(nextLines.size()) - static_cast<int64_t>(buf->lines.size());
+
+            pushBounded(_undoStacks[username][fileId], std::move(delta));
+            adjustOtherUsersStacks(fileId, username, editRow, lineDelta);
+            buf->lines = std::move(nextLines);
+            buf->version += 1;
 
             res.ok = true;
             res.data = nlohmann::json{
@@ -322,20 +518,28 @@ namespace include::editor
                 return res;
             }
 
-            EditDelta delta = std::move(userIt->second[fileId].top());
-            userIt->second[fileId].pop();
+            std::stack<EditDelta>& userStack = userIt->second[fileId];
+            const EditDelta& delta = userStack.top();
+            std::vector<std::string> nextLines = applyInverseDelta(buf->lines, delta);
 
-            buf->lines = std::move(delta.previousLines);
-            buf->version += 1;
-
+            // Write-first: persist workspace file + files.bin BEFORE popping stack or updating RAM/version.
             uint32_t sizeBytes = 0;
-            if (!flushToDisk(*buf, tree, sizeBytes))
+            if (!flushLinesToDisk(fileId, nextLines, tree, sizeBytes))
             {
                 res.httpStatus = 500;
                 res.errorCode = "INTERNAL_ERROR";
                 res.errorMessage = "Failed to flush undo state to disk";
                 return res;
             }
+
+            const size_t editRow = delta.startRow;
+            const int64_t lineDelta =
+                static_cast<int64_t>(nextLines.size()) - static_cast<int64_t>(buf->lines.size());
+
+            userStack.pop();
+            adjustOtherUsersStacks(fileId, username, editRow, lineDelta);
+            buf->lines = std::move(nextLines);
+            buf->version += 1;
 
             res.ok = true;
             res.data = nlohmann::json{

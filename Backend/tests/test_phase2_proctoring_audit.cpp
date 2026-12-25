@@ -366,6 +366,117 @@ namespace
         CHECK(app.state(studentA).at("lines") == original.at("lines"));
     }
 
+    void testOutOfOrderConcurrentUndo(const fs::path& dir)
+    {
+        Fixture app(dir);
+        const auto admin = app.loginAdmin();
+        const auto studentA = app.registerStudent("student_a");
+        const auto studentB = app.registerStudent("student_b");
+        app.approve(admin, studentA);
+        app.approve(admin, studentB);
+
+        const auto original = app.state(studentA).at("lines");
+        CHECK(original.size() >= 5);
+        const json target = {{"file_id", helloId}};
+
+        // 1. Out-of-order undo on disjoint SET_LINE rows: A edits row 0, B edits row 4, A undoes FIRST.
+        app.call("EDITOR_EDIT", studentA.token, setLine(helloId, 0, "// A line 0")).expect(200);
+        app.call("EDITOR_EDIT", studentB.token, setLine(helloId, 4, "    return 42;")).expect(200);
+        const auto afterAUndo = app.call("EDITOR_UNDO", studentA.token, target).expect(200).at("lines");
+        CHECK(afterAUndo.at(0) == original.at(0));
+        CHECK(afterAUndo.at(4) == "    return 42;");
+
+        const auto afterBUndo = app.call("EDITOR_UNDO", studentB.token, target).expect(200).at("lines");
+        CHECK(afterBUndo == original);
+
+        // 2. Out-of-order undo with line shift: A inserts at row 0, B edits shifted row 5, A undoes FIRST.
+        app.call("EDITOR_EDIT", studentA.token,
+                 {{"file_id", helloId}, {"op", "INSERT_LINE"}, {"row", 0}, {"text", "// A header"}}).expect(200);
+        app.call("EDITOR_EDIT", studentB.token, setLine(helloId, 5, "    return 77;")).expect(200);
+        const auto shiftedUndoA = app.call("EDITOR_UNDO", studentA.token, target).expect(200).at("lines");
+        CHECK(shiftedUndoA.size() == original.size());
+        CHECK(shiftedUndoA.at(0) == original.at(0));
+        CHECK(shiftedUndoA.at(4) == "    return 77;");
+
+        const auto shiftedUndoB = app.call("EDITOR_UNDO", studentB.token, target).expect(200).at("lines");
+        CHECK(shiftedUndoB == original);
+
+        // 3. Interleaved REPLACE_FILE_LINES (Monaco full-buffer payloads): A changes row 0, B changes row 4, A undoes FIRST.
+        auto linesA = original;
+        linesA.at(0) = "// Full replace by A";
+        app.call("EDITOR_EDIT", studentA.token,
+                 {{"file_id", helloId}, {"op", "REPLACE_FILE_LINES"}, {"lines", linesA}}).expect(200);
+        auto linesB = linesA;
+        linesB.at(4) = "    return 99;";
+        app.call("EDITOR_EDIT", studentB.token,
+                 {{"file_id", helloId}, {"op", "REPLACE_FILE_LINES"}, {"lines", linesB}}).expect(200);
+
+        const auto replaceUndoA = app.call("EDITOR_UNDO", studentA.token, target).expect(200).at("lines");
+        CHECK(replaceUndoA.at(0) == original.at(0));
+        CHECK(replaceUndoA.at(4) == "    return 99;");
+        const auto replaceUndoB = app.call("EDITOR_UNDO", studentB.token, target).expect(200).at("lines");
+        CHECK(replaceUndoB == original);
+
+        // 4. Bounded undo stack (MAX_UNDO_DEPTH = 50): 55 edits retain only newest 50.
+        app.call("ADMIN_CONFIG_PUT", admin.token, {{"max_edits_per_window", 200}}).expect(200);
+        for (size_t i = 0; i < editor::EditorBufferManager::MAX_UNDO_DEPTH + 5; ++i)
+        {
+            app.call("EDITOR_EDIT", studentA.token, setLine(helloId, 0, "// edit " + std::to_string(i))).expect(200);
+        }
+        for (size_t i = 0; i < editor::EditorBufferManager::MAX_UNDO_DEPTH; ++i)
+        {
+            app.call("EDITOR_UNDO", studentA.token, target).expect(200);
+        }
+        app.call("EDITOR_UNDO", studentA.token, target).expect(400, "VALIDATION_ERROR");
+        CHECK(app.state(studentA).at("lines").at(0) == "// edit 4");
+    }
+
+    void testEditorWriteFirstAtomicity(const fs::path& dir)
+    {
+        Fixture app(dir);
+        const auto admin = app.loginAdmin();
+        const auto studentA = app.registerStudent("student_a");
+        app.approve(admin, studentA);
+
+        const fs::path helloPath = app.workspacePath / "hello.cpp";
+        const fs::path backupPath = app.workspacePath / "hello.cpp.bak";
+        const auto initialState = app.state(studentA);
+        const auto initialVersion = initialState.at("version").get<uint64_t>();
+        const auto initialLines = initialState.at("lines");
+
+        // Inject deterministic I/O failure on applyEdit: RAM, version, and undo stack must stay untouched.
+        fs::rename(helloPath, backupPath);
+        fs::create_directory(helloPath);
+        app.call("EDITOR_EDIT", studentA.token, setLine(helloId, 0, "// must fail")).expect(500, "INTERNAL_ERROR");
+        fs::remove(helloPath);
+        fs::rename(backupPath, helloPath);
+
+        const auto afterFailedEdit = app.state(studentA);
+        CHECK(afterFailedEdit.at("version") == initialVersion);
+        CHECK(afterFailedEdit.at("lines") == initialLines);
+        app.call("EDITOR_UNDO", studentA.token, {{"file_id", helloId}}).expect(400, "VALIDATION_ERROR");
+
+        // Perform 1 valid edit, then inject I/O failure on undoLastEdit: stack entry, RAM, and version must stay intact.
+        app.call("EDITOR_EDIT", studentA.token, setLine(helloId, 0, "// valid edit")).expect(200);
+        const auto editedState = app.state(studentA);
+        CHECK(editedState.at("version") == initialVersion + 1);
+
+        fs::rename(helloPath, backupPath);
+        fs::create_directory(helloPath);
+        app.call("EDITOR_UNDO", studentA.token, {{"file_id", helloId}}).expect(500, "INTERNAL_ERROR");
+        fs::remove(helloPath);
+        fs::rename(backupPath, helloPath);
+
+        const auto afterFailedUndo = app.state(studentA);
+        CHECK(afterFailedUndo.at("version") == initialVersion + 1);
+        CHECK(afterFailedUndo.at("lines") == editedState.at("lines"));
+
+        // Once disk path recovers, the unpopped undo entry still succeeds cleanly.
+        const auto recoveredUndo = app.call("EDITOR_UNDO", studentA.token, {{"file_id", helloId}}).expect(200);
+        CHECK(recoveredUndo.at("lines") == initialLines);
+        CHECK(recoveredUndo.at("version") == initialVersion + 2);
+    }
+
     void expectCursor(const json& cursor, const char* username, uint32_t row, uint32_t col)
     {
         CHECK(cursor.at("username") == username);
@@ -782,6 +893,8 @@ int main()
         TempDir tmp;
         testFilesPersistence(tmp.path / "files");
         testMultiUserUndo(tmp.path / "undo");
+        testOutOfOrderConcurrentUndo(tmp.path / "undo_concurrent");
+        testEditorWriteFirstAtomicity(tmp.path / "write_first");
         testCursors(tmp.path / "cursors");
         testLockoutAndUserActions(tmp.path / "lockout");
         testWorkerPolicy(tmp.path / "policy");

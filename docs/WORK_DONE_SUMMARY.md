@@ -135,11 +135,11 @@ Both C++ test targets were configured, compiled cleanly with CMake (`cmake -S Ba
 
 ---
 
-## 6. Teammate Integration Notes (Person A `editor_buffer.hpp`)
+## 6. Teammate Integration Notes (Person A `editor_buffer.hpp`) — Resolved
 
-During the Phase 2 orchestrator code review (`gpt-6.2-astra`), two pre-existing limitations were noted in Person A's `Backend/include/editor/editor_buffer.hpp` (left untouched on this branch to avoid merge conflicts with Person A's completed Phase 2 work):
-1. **Out-of-order concurrent undo:** `EditDelta` currently snapshots the entire `previousLines` vector (`buf->lines = std::move(delta.previousLines)`). If Student A edits line 1, Student B edits line 5, and then Student A calls `POST /api/undo`, restoring A's whole-file snapshot overwrites B's edit on line 5. Storing line-level deltas instead of full snapshots will be needed if interleaved edits + out-of-order undos are tested in Viva.
-2. **Write-before-flush ordering:** `EditorBufferManager::applyEdit` and `undoLastEdit` update in-memory `_buffers`, `version`, and `_undoStacks` before `flushToDisk` writes the workspace file and calls `tree.updateFileStats`. Reordering to flush/persist first will prevent RAM/disk divergence on an I/O failure.
+Both Phase 2 code-review findings in Person A's [`Backend/include/editor/editor_buffer.hpp`](../Backend/include/editor/editor_buffer.hpp) have been resolved and verified by automated regression tests in [`Backend/tests/test_phase2_proctoring_audit.cpp`](../Backend/tests/test_phase2_proctoring_audit.cpp):
+1. **Out-of-order concurrent undo (`testOutOfOrderConcurrentUndo`):** `EditDelta` now stores line-range diffs (`{fileId, startRow, removedLines, insertedCount}`) computed explicitly for `SET_LINE`/`INSERT_LINE`/`DELETE_LINE` and via common-prefix/suffix diff (`computeLineDelta`) for `REPLACE_FILE_LINES`. When one collaborator edits or undoes lines (`lineDelta != 0`), `adjustOtherUsersStacks` shifts other users' pending `startRow` offsets, and stacks are bounded to `MAX_UNDO_DEPTH = 50` entries (`pushBounded`). Undoing Student A's edit no longer overwrites Student B's subsequent edits on other lines.
+2. **Write-first persistence & rollback (`testEditorWriteFirstAtomicity`):** `EditorBufferManager::applyEdit` and `undoLastEdit` now execute `flushLinesToDisk(...)` (which writes the workspace file and calls `DirectoryTree::updateFileStats(...)` — rolling back the file contents if `files.bin` fails) **before** mutating `_buffers`, incrementing `version`, or pushing/popping `_undoStacks`. On any I/O failure (`500 INTERNAL_ERROR`), RAM, `version`, and undo stacks remain completely consistent with disk.
 
 ---
 

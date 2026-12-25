@@ -106,8 +106,8 @@ Your instructor allows **C++17 STL** (so `Backend/include/dsa/` is removed) and 
 ### Person A Tasks (Abdullah — `Backend/include/editor/`)
 - [x] Implement **DSA #1 (2D Buffer) & DSA #2 (Per-User Undo Stack)** in [`Backend/include/editor/editor_buffer.hpp`](../Backend/include/editor/editor_buffer.hpp):
   - Stored each open file's lines in `std::vector<std::string>` (`lines[row][col]` $O(1)$ coordinate lookup), incremented `version`, flushed edits to `Backend/workspace_files/<rel_path>`, and synced `files.bin` stats via `DirectoryTree::updateFileStats`.
-  - Maintained per-user/per-file `std::unordered_map<std::string, std::unordered_map<uint32_t, std::stack<EditDelta>>>` so `POST /api/undo` pops only the requesting user's latest edit on `file_id` in **$O(1)$**.
-  - Wired `GET /api/editor/state`, `POST /api/edit` (`REPLACE_FILE_LINES`, `SET_LINE`, `INSERT_LINE`, `DELETE_LINE`), and `POST /api/undo` (multi-user edit/undo, `files.bin` sync, `404` checks, and reboot persistence verified live).
+  - Maintained bounded (`MAX_UNDO_DEPTH = 50`) line-range `EditDelta` stacks (`std::unordered_map<std::string, std::unordered_map<uint32_t, std::stack<EditDelta>>>`) with `adjustOtherUsersStacks` row-offset adjustment so out-of-order `POST /api/undo` pops only the requesting user's latest edit on `file_id` in **$O(1)$** without clobbering teammates' edits, using write-first `flushLinesToDisk` rollback before mutating RAM/version/stacks.
+  - Wired `GET /api/editor/state`, `POST /api/edit` (`REPLACE_FILE_LINES`, `SET_LINE`, `INSERT_LINE`, `DELETE_LINE`), and `POST /api/undo` (`testOutOfOrderConcurrentUndo`, `testEditorWriteFirstAtomicity`, `files.bin` sync, `404` checks, and live HTTP round-trip verified).
 - [x] Implement **DSA #4 — N-ary Directory Tree (Pre-order & Post-order)** in [`Backend/include/editor/directory_tree.hpp`](../Backend/include/editor/directory_tree.hpp):
   - Rebuild folder/file hierarchy from `Backend/data/files.bin` on startup (seeding root `workspace` + `hello.cpp` if empty).
   - Explicit **Post-order traversal** (`postOrderComputeTotals`) summing child `size_bytes` and `line_count` into parent folders.
