@@ -1,15 +1,20 @@
 #pragma once
 
+#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <string>
 
+#include "compiler/gpp_runner.hpp"
 #include "core/worker_engine.hpp"
+#include "editor/dependency_graph.hpp"
 #include "editor/directory_tree.hpp"
 #include "editor/editor_buffer.hpp"
+#include "editor/intellisense_bst.hpp"
 #include "issues/issue_triage.hpp"
 #include "issues/leaderboard.hpp"
 #include "issues/roster_sorter.hpp"
@@ -58,6 +63,17 @@ namespace include::core
             out = static_cast<uint32_t>(val);
             return true;
         }
+
+        inline void refreshEditorIndexes(editor::DirectoryTree& directoryTree,
+                                         const editor::EditorBufferManager& editorManager,
+                                         editor::IntellisenseBST* intellisenseBst,
+                                         editor::DependencyGraph* dependencyGraph)
+        {
+            if (dependencyGraph)
+                dependencyGraph->rebuild(directoryTree, editorManager);
+            if (intellisenseBst)
+                intellisenseBst->reindex(directoryTree, editorManager);
+        }
     }
 
     inline void registerWorkerHandlers(WorkerEngine& worker,
@@ -68,7 +84,10 @@ namespace include::core
                                        editor::EditorBufferManager& editorManager,
                                        proctoring::LinterGuard* linterGuard = nullptr,
                                        issues::IssueTriage* issueTriage = nullptr,
-                                       issues::Leaderboard* leaderboard = nullptr)
+                                       issues::Leaderboard* leaderboard = nullptr,
+                                       editor::IntellisenseBST* intellisenseBst = nullptr,
+                                       editor::DependencyGraph* dependencyGraph = nullptr,
+                                       compiler::GppRunner* gppRunner = nullptr)
     {
         worker.registerHandler("PING", [](std::shared_ptr<RequestJob> job) {
             replyJson(job, 200, nlohmann::json{{"status", "alive"}});
@@ -297,7 +316,7 @@ namespace include::core
             replyJson(job, 200, tree);
         });
 
-        worker.registerHandler("FILES_CREATE", [&](std::shared_ptr<RequestJob> job) {
+        worker.registerHandler("FILES_CREATE", [&, intellisenseBst, dependencyGraph](std::shared_ptr<RequestJob> job) {
             UserRecord* user = nullptr;
             if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::APPROVED_MUTATE, &user))
             {
@@ -359,9 +378,128 @@ namespace include::core
 
             auditChain.appendEvent(storage::readFixedString(user->username, sizeof(user->username)),
                                    "FILE_CREATED", result.fileJson.at("disk_rel_path").get_ref<const std::string&>());
+            detail::refreshEditorIndexes(directoryTree, editorManager, intellisenseBst, dependencyGraph);
             replyJson(job, result.httpStatus, nlohmann::json{
                 {"ok", true},
                 {"file", result.fileJson}
+            });
+        });
+
+        worker.registerHandler("FILES_DELETE", [&, intellisenseBst, dependencyGraph](std::shared_ptr<RequestJob> job) {
+            UserRecord* user = nullptr;
+            if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::APPROVED_MUTATE, &user))
+            {
+                return;
+            }
+            auto it = job->pathParams.find("id");
+            uint32_t fileId = 0;
+            if (it == job->pathParams.end() || !detail::parseUint32String(it->second, fileId))
+            {
+                replyError(job, 400, "VALIDATION_ERROR", "Path parameter 'id' (uint32) is required");
+                return;
+            }
+            if (fileId == 0)
+            {
+                replyError(job, 400, "VALIDATION_ERROR", "Cannot delete the root folder");
+                return;
+            }
+            const FileRecord* rec = directoryTree.findRecord(fileId);
+            if (!rec)
+            {
+                replyError(job, 404, "NOT_FOUND", "File or folder not found");
+                return;
+            }
+
+            if (dependencyGraph)
+            {
+                dependencyGraph->rebuild(directoryTree, editorManager);
+                const auto blockers = dependencyGraph->findDeleteBlockers(fileId, directoryTree);
+                if (!blockers.empty())
+                {
+                    const std::string targetName = storage::readFixedString(rec->name, sizeof(rec->name));
+                    replyJson(job, 409, nlohmann::json{
+                        {"ok", false},
+                        {"code", "DELETE_BLOCKED"},
+                        {"error", "Cannot delete " + targetName + ": still included by " + blockers.front()},
+                        {"blockers", blockers}
+                    });
+                    return;
+                }
+            }
+
+            const bool isFolder = (rec->is_folder != 0);
+            const std::string relPath = storage::readFixedString(rec->disk_rel_path, sizeof(rec->disk_rel_path));
+            const std::filesystem::path physPath = isFolder
+                ? (std::filesystem::path(directoryTree.workspaceDir()) / relPath)
+                : directoryTree.resolveFilePath(fileId);
+
+            std::string errMsg;
+            if (!directoryTree.softDeleteEntry(fileId, &errMsg))
+            {
+                const int status = (errMsg == "Cannot delete a non-empty folder") ? 409 : 400;
+                const std::string code = (status == 409) ? "CONFLICT" : "VALIDATION_ERROR";
+                replyError(job, status, code, errMsg);
+                return;
+            }
+
+            if (!physPath.empty())
+            {
+                std::error_code ec;
+                std::filesystem::remove(physPath, ec);
+            }
+            editorManager.evictFile(fileId);
+            detail::refreshEditorIndexes(directoryTree, editorManager, intellisenseBst, dependencyGraph);
+            auditChain.appendEvent(storage::readFixedString(user->username, sizeof(user->username)),
+                                   "FILE_DELETED", relPath);
+            replyJson(job, 200, nlohmann::json{
+                {"ok", true},
+                {"deleted_file_id", fileId}
+            });
+        });
+
+        worker.registerHandler("DEPS_BLAST_RADIUS", [&, dependencyGraph](std::shared_ptr<RequestJob> job) {
+            if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::APPROVED_READ))
+            {
+                return;
+            }
+            if (!dependencyGraph)
+            {
+                replyError(job, 500, "INTERNAL_ERROR", "Dependency graph is not initialized");
+                return;
+            }
+            auto fileIt = job->params.find("file_id");
+            uint32_t fileId = 0;
+            if (fileIt == job->params.end() || !detail::parseUint32String(fileIt->second, fileId))
+            {
+                replyError(job, 400, "VALIDATION_ERROR", "Query parameter 'file_id' (uint32) is required");
+                return;
+            }
+            int hops = 3;
+            auto hopsIt = job->params.find("hops");
+            if (hopsIt != job->params.end())
+            {
+                uint32_t parsedHops = 0;
+                if (!detail::parseUint32String(hopsIt->second, parsedHops))
+                {
+                    replyError(job, 400, "VALIDATION_ERROR", "Query parameter 'hops' must be a positive integer");
+                    return;
+                }
+                hops = std::clamp<int>(static_cast<int>(parsedHops), 1, 10);
+            }
+
+            dependencyGraph->rebuild(directoryTree, editorManager);
+            std::string sourceFile;
+            std::vector<std::string> affected;
+            if (!dependencyGraph->computeBlastRadiusBFS(fileId, hops, directoryTree, sourceFile, affected))
+            {
+                replyError(job, 404, "NOT_FOUND", "Source file not found");
+                return;
+            }
+            replyJson(job, 200, nlohmann::json{
+                {"ok", true},
+                {"source_file", sourceFile},
+                {"hops", hops},
+                {"affected_files", affected}
             });
         });
 
@@ -392,7 +530,7 @@ namespace include::core
             sessionManager.handleCursor(job, configManager.get(), directoryTree);
         });
 
-        worker.registerHandler("EDITOR_EDIT", [&](std::shared_ptr<RequestJob> job) {
+        worker.registerHandler("EDITOR_EDIT", [&, intellisenseBst, dependencyGraph](std::shared_ptr<RequestJob> job) {
             UserRecord* user = nullptr;
             if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::APPROVED_MUTATE, &user))
             {
@@ -411,10 +549,11 @@ namespace include::core
                 replyError(job, result.httpStatus, result.errorCode, result.errorMessage);
                 return;
             }
+            detail::refreshEditorIndexes(directoryTree, editorManager, intellisenseBst, dependencyGraph);
             replyJson(job, 200, result.data);
         });
 
-        worker.registerHandler("EDITOR_UNDO", [&](std::shared_ptr<RequestJob> job) {
+        worker.registerHandler("EDITOR_UNDO", [&, intellisenseBst, dependencyGraph](std::shared_ptr<RequestJob> job) {
             UserRecord* user = nullptr;
             if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::APPROVED_MUTATE, &user))
             {
@@ -428,6 +567,77 @@ namespace include::core
             }
             const std::string username = storage::readFixedString(user->username, sizeof(user->username));
             const auto result = editorManager.undoLastEdit(fileId, username, directoryTree);
+            if (!result.ok)
+            {
+                replyError(job, result.httpStatus, result.errorCode, result.errorMessage);
+                return;
+            }
+            detail::refreshEditorIndexes(directoryTree, editorManager, intellisenseBst, dependencyGraph);
+            replyJson(job, 200, result.data);
+        });
+
+        worker.registerHandler("EDITOR_AUTOCOMPLETE", [&, intellisenseBst](std::shared_ptr<RequestJob> job) {
+            if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::APPROVED_READ))
+            {
+                return;
+            }
+            if (!intellisenseBst)
+            {
+                replyError(job, 500, "INTERNAL_ERROR", "IntelliSense BST is not initialized");
+                return;
+            }
+            std::string prefix;
+            auto prefIt = job->params.find("prefix");
+            if (prefIt != job->params.end())
+                prefix = prefIt->second;
+
+            size_t limit = 15;
+            auto limIt = job->params.find("limit");
+            if (limIt != job->params.end())
+            {
+                uint32_t parsedLimit = 0;
+                if (!detail::parseUint32String(limIt->second, parsedLimit))
+                {
+                    replyError(job, 400, "VALIDATION_ERROR", "Query parameter 'limit' must be a positive integer");
+                    return;
+                }
+                limit = std::clamp<size_t>(parsedLimit, 1, 50);
+            }
+
+            intellisenseBst->reindex(directoryTree, editorManager);
+            replyJson(job, 200, intellisenseBst->toAutocompleteJson(prefix, limit));
+        });
+
+        worker.registerHandler("COMPILER_RUN", [&, linterGuard, dependencyGraph, gppRunner](std::shared_ptr<RequestJob> job) {
+            if (!sessionManager.authorize(job, configManager.get(), proctoring::AccessLevel::APPROVED_MUTATE))
+            {
+                return;
+            }
+            if (!gppRunner || !dependencyGraph)
+            {
+                replyError(job, 500, "INTERNAL_ERROR", "Compiler runner is not initialized");
+                return;
+            }
+            uint32_t fileId = 0;
+            if (!detail::parsePayloadFileId(job->payload, fileId))
+            {
+                replyError(job, 400, "VALIDATION_ERROR", "Field 'file_id' (uint32) is required");
+                return;
+            }
+            std::string stdinInput;
+            if (job->payload.contains("stdin_input"))
+            {
+                if (!job->payload.at("stdin_input").is_string())
+                {
+                    replyError(job, 400, "VALIDATION_ERROR", "Field 'stdin_input' must be a string");
+                    return;
+                }
+                stdinInput = job->payload.at("stdin_input").get<std::string>();
+            }
+
+            dependencyGraph->rebuild(directoryTree, editorManager);
+            const auto result = gppRunner->compileAndRun(
+                fileId, stdinInput, configManager.get(), directoryTree, editorManager, *dependencyGraph, linterGuard);
             if (!result.ok)
             {
                 replyError(job, result.httpStatus, result.errorCode, result.errorMessage);

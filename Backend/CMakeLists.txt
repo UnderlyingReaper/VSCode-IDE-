@@ -93,3 +93,20 @@ if(WIN32)
     target_link_libraries(test_phase3_4_person_b PRIVATE ws2_32 crypt32)
     target_compile_definitions(test_phase3_4_person_b PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX)
 endif()
+
+add_executable(test_phase3_person_a
+    tests/test_phase3_person_a.cpp
+)
+
+target_include_directories(test_phase3_person_a PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/third_party
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party
+)
+
+target_link_libraries(test_phase3_person_a PRIVATE Threads::Threads)
+
+if(WIN32)
+    target_link_libraries(test_phase3_person_a PRIVATE ws2_32 crypt32)
+    target_compile_definitions(test_phase3_person_a PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX)
+endif()

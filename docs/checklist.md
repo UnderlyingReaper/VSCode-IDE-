@@ -13,7 +13,7 @@
 | **Phase 0** | Repo Setup, CMake/WSL Toolchain & `docs/` Spec Suite | A + B | **Mostly Complete** *(both machines verified; joint spec review pending)* |
 | **Phase 1** | Single-Worker HTTP Pipeline, `"CFRG"` Binary I/O, Config & Core Auth | A + B | **Complete** |
 | **Phase 2** | 2D Buffer, Undo Stack, N-ary Directory Tree, Lockout & Audit Chain | A + B | **Complete** *(Person A & Person B Complete)* |
-| **Phase 3** | Bloom Filter Linter, Sandboxed `g++`, BST IntelliSense & `#include` Graphs | A + B | **In Progress** *(Person B Complete; Person A Pending)* |
+| **Phase 3** | Bloom Filter Linter, Sandboxed `g++`, BST IntelliSense & `#include` Graphs | A + B | **Complete** *(Person A & Person B Complete)* |
 | **Phase 4** | Max-Heap Issues, GitHub Sync, Merge Sort, Scoreboard & Bot Load | B + A | **In Progress** *(Person B Complete; Person A Pending)* |
 | **Phase 5** | React + TypeScript + Tailwind + Monaco Web IDE (`Frontend/`) | A + B | Not Started |
 | **Phase 6** | Security Verification (`SEC-01..08`), Azure 2-Tier Deploy & Viva Defense | A + B | Not Started |
@@ -27,13 +27,13 @@ Your instructor allows **C++17 STL** (so `Backend/include/dsa/` is removed) and 
 
 ### Required Core Structures (12 / 12)
 - [x] **1. 2D Dynamic Array** (`std::vector<std::string>` `lines[row][col]`) — *Person A (Phase 2)*
-- [ ] **2. Stack** (`std::stack` Per-User Undo + Debugger Call Stack) — *Person A (Phase 2 Per-User Undo Done; Phase 3 Debugger Call Stack Pending)*
+- [x] **2. Stack** (`std::stack` Per-User Undo + Debugger Call Stack) — *Person A (Phase 2 & 3)*
 - [x] **3. Thread-Safe Request Queue** (`std::queue` + `std::mutex` + `std::condition_variable`) — *Person A (Phase 1)*
 - [x] **4. Tree Traversal (Pre-order & Post-order)** (N-ary Directory Tree from `files.bin`) — *Person A (Phase 2)*
-- [ ] **5. BST** (`std::set` / `std::map` `lower_bound` Live C++ Autocomplete) — *Person A (Phase 3)*
-- [ ] **6. BFS** (`std::unordered_map` graph + `std::queue` Header `#include` Blast-Radius) — *Person A (Phase 3)*
-- [ ] **7. DFS** (`std::unordered_map` graph + `std::stack` Circular `#include` & Safe-Delete Guard) — *Person A (Phase 3)*
-- [ ] **8. Hash Table** (`std::unordered_map` Auth Sessions, Screen-Lock, Live Cursors, Rate Limiter & Watch Window) — *Person B* *(Phase 1 Auth/Rate-Limit Done; Phase 2 Lockout/Cursors Done; Phase 3 Watch Window Pending)*
+- [x] **5. BST** (`std::set` / `std::map` `lower_bound` Live C++ Autocomplete) — *Person A (Phase 3)*
+- [x] **6. BFS** (`std::unordered_map` graph + `std::queue` Header `#include` Blast-Radius) — *Person A (Phase 3)*
+- [x] **7. DFS** (`std::unordered_map` graph + `std::stack` Circular `#include` & Safe-Delete Guard) — *Person A (Phase 3)*
+- [x] **8. Hash Table** (`std::unordered_map` Auth Sessions, Screen-Lock, Live Cursors, Rate Limiter & Watch Window) — *Person B & A (Phase 1–3 Complete)*
 - [x] **9. Doubly Linked List** (`std::list` Tamper-Evident Commit & Proctor Audit Chain with Rolling Hash) — *Person B (Phase 2)*
 - [x] **10. Max-Heap** (`std::priority_queue` Issues & TA Proctor Alert Triage `1–100` severity) — *Person B (Phase 4)*
 - [x] **11. Merge Sort** (`mergeSort()` template / `std::stable_sort` for TA Roster & File Explorer) — *Person B (Phase 4)*
@@ -135,17 +135,17 @@ Your instructor allows **C++17 STL** (so `Backend/include/dsa/` is removed) and 
 ## Phase 3: Bloom Filter Linter, Sandboxed `g++` Compiler, BST IntelliSense & `#include` Graphs
 
 ### Person A Tasks (Abdullah — `Backend/include/compiler/` & `editor/`)
-- [ ] Implement **Sandboxed `g++` Compiler Wrapper** in `Backend/include/compiler/gpp_runner.hpp`:
-  - Copy active workspace files to isolated temp dir `/tmp/codeforge_compile_<id>/`, invoke `g++ -std=c++17` and `./a.out` using **safe non-shell `fork`/`execvp`** (never raw string shell interpolation) with `2s` timeout, POSIX `setrlimit` (`256MB` AS, `2s` CPU, `1MB` fsize, `32` nproc), `stdin_input` file redirection, 64 KB output cap, and temp dir cleanup.
-  - Parse `g++` `stderr` (`file:line:col: error: ...`) into structured `{file, line, col, severity, message}` objects.
-  - Populate execution trace frames into **DSA #2 Call Stack (`std::stack<CallFrame>`)** and variables into **DSA #8 Watch Map (`std::unordered_map`)**.
-- [ ] Implement **DSA #5 — BST Live IntelliSense** in `Backend/include/editor/intellisense_bst.hpp`:
-  - Pre-load C++17 keywords/STL identifiers + dynamically parsed workspace symbols into `std::set<std::string>`.
-  - Wire `GET /api/autocomplete?prefix=...&limit=...` using `lower_bound(prefix)` in **$O(\log n + k)$**.
-- [ ] Implement **DSA #6 (BFS) & DSA #7 (DFS) `#include` Dependency Graph** in `Backend/include/editor/dependency_graph.hpp`:
-  - Scan `#include "..."` lines across workspace buffers into adjacency lists.
-  - **DFS (#7):** Before `POST /api/compile`, catch circular `#include` cycles (`a.h -> b.h -> a.h`); before `DELETE /api/files/:id`, block deletion (`409 DELETE_BLOCKED`) naming every blocker file.
-  - **BFS (#6):** Wire `GET /api/deps/blast-radius?file_id=...&hops=...` using `std::queue` to list affected dependent files within $N$ hops.
+- [x] Implement **Sandboxed `g++` Compiler Wrapper** in [`Backend/include/compiler/gpp_runner.hpp`](../Backend/include/compiler/gpp_runner.hpp):
+  - Copies active workspace files to isolated temp dir `/tmp/codeforge_compile_<id>/`, invokes `g++ -std=c++17` and `./a.out` using **safe non-shell `fork`/`execvp`** with `2s` timeout, POSIX `setrlimit` (`256MB` AS, `2s/3s` CPU, `1MB` fsize, `32` nproc, `0` core), `stdin_input` file redirection, 64 KB output cap, and RAII temp dir cleanup.
+  - Parses `g++` `stderr` (`file:line:col: error: ...`) into structured `{file, line, col, severity, message}` objects.
+  - Populates execution trace frames into **DSA #2 Call Stack (`std::stack<CallFrame>`)** and variables into **DSA #8 Watch Map (`std::unordered_map`)**.
+- [x] Implement **DSA #5 — BST Live IntelliSense** in [`Backend/include/editor/intellisense_bst.hpp`](../Backend/include/editor/intellisense_bst.hpp):
+  - Pre-loads C++17 keywords/STL identifiers + dynamically parsed workspace symbols into `std::set<std::string>`.
+  - Wired `GET /api/autocomplete?prefix=...&limit=...` using `lower_bound(prefix)` in **$O(\log n + k)$**.
+- [x] Implement **DSA #6 (BFS) & DSA #7 (DFS) `#include` Dependency Graph** in [`Backend/include/editor/dependency_graph.hpp`](../Backend/include/editor/dependency_graph.hpp):
+  - Scans `#include "..."` lines across active workspace buffers into adjacency lists.
+  - **DFS (#7):** Before `POST /api/compile`, catches circular `#include` cycles (`a.h -> b.h -> a.h`); before `DELETE /api/files/:id`, blocks deletion (`409 DELETE_BLOCKED`) naming every blocker file.
+  - **BFS (#6):** Wired `GET /api/deps/blast-radius?file_id=...&hops=...` using `std::queue` to list affected dependent files within $N$ hops.
 
 ### Person B Tasks (Aashir — `Backend/include/proctoring/`)
 - [x] Implement **DSA #12 — Bloom Filter Banned-Token Guard (`Backend/data/blacklist.bin`)** in `Backend/include/proctoring/linter_guard.hpp`:
@@ -155,10 +155,10 @@ Your instructor allows **C++17 STL** (so `Backend/include/dsa/` is removed) and 
 - [x] Wire `GET /admin/blacklist`, `POST /admin/blacklist`, and `DELETE /admin/blacklist/:id` (rebuilding `std::bitset<8192>` when a token is deactivated).
 
 ### Phase 3 Integration & Verification Check
-- [ ] Write `#include <stack>` in `hello.cpp` -> verify `POST /api/compile` is blocked by the Bloom Filter when `strict_dsa_linter_enabled` is ON, and compiles cleanly when toggled OFF.
-- [ ] Create `a.h` including `b.h` and `b.h` including `a.h` -> verify DFS catches the circular include before `g++` spawns.
-- [ ] Compile `int main(){ while(true){} }` -> verify sandbox kills process cleanly at `2s` (`timed_out: true`) without hanging server.
-- [ ] Query `GET /api/autocomplete?prefix=std::vec` -> verify BST returns `std::vector`.
+- [x] Write `#include <stack>` in `hello.cpp` -> verified `POST /api/compile` is blocked by the Bloom Filter when `strict_dsa_linter_enabled` is ON, and compiles cleanly when toggled OFF (`test_phase3_person_a`).
+- [x] Create `a.h` including `b.h` and `b.h` including `a.h` -> verified DFS catches the circular include before `g++` spawns (`test_phase3_person_a`).
+- [x] Compile `int main(){ while(true){} }` -> verified sandbox kills process cleanly at `2s` (`timed_out: true`) without hanging server (`test_phase3_person_a`).
+- [x] Query `GET /api/autocomplete?prefix=std::vec` -> verified BST returns `std::vector` (`test_phase3_person_a`).
 
 ---
 

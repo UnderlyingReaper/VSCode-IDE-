@@ -6,12 +6,15 @@
 #include <string>
 
 #include "httplib.h"
+#include "compiler/gpp_runner.hpp"
 #include "core/http_routes.hpp"
 #include "core/request_queue.hpp"
 #include "core/worker_engine.hpp"
 #include "core/worker_handlers.hpp"
+#include "editor/dependency_graph.hpp"
 #include "editor/directory_tree.hpp"
 #include "editor/editor_buffer.hpp"
+#include "editor/intellisense_bst.hpp"
 #include "issues/issue_triage.hpp"
 #include "issues/leaderboard.hpp"
 #include "proctoring/audit_chain.hpp"
@@ -113,12 +116,21 @@ int main()
     include::editor::EditorBufferManager editorManager;
     editorManager.initFromTree(directoryTree);
 
+    include::editor::IntellisenseBST intellisenseBst;
+    intellisenseBst.reindex(directoryTree, editorManager);
+
+    include::editor::DependencyGraph dependencyGraph;
+    dependencyGraph.rebuild(directoryTree, editorManager);
+
+    include::compiler::GppRunner gppRunner;
+
     include::core::RequestQueue queue;
     include::core::WorkerEngine worker(queue);
     httplib::Server server;
 
     include::core::registerWorkerHandlers(worker, configManager, auditChain, sessionManager,
-                                          directoryTree, editorManager, &linterGuard, &issueTriage, &leaderboard);
+                                          directoryTree, editorManager, &linterGuard, &issueTriage, &leaderboard,
+                                          &intellisenseBst, &dependencyGraph, &gppRunner);
     include::core::setupRoutes(server, queue);
 
     gServer.store(&server);

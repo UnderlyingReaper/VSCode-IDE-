@@ -385,7 +385,7 @@ namespace include::compiler
                 if (applyStrictSandboxLimits)
                 {
                     struct rlimit rlAs{256ULL * 1024ULL * 1024ULL, 256ULL * 1024ULL * 1024ULL};
-                    struct rlimit rlCpu{2, 2};
+                    struct rlimit rlCpu{2, 3};
                     struct rlimit rlFsize{1ULL * 1024ULL * 1024ULL, 1ULL * 1024ULL * 1024ULL};
                     struct rlimit rlNproc{32, 32};
                     ::setrlimit(RLIMIT_AS, &rlAs);

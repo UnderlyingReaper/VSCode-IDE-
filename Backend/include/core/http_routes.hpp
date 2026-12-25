@@ -187,12 +187,18 @@ namespace include::core
             dispatchToWorker(queue, "ADMIN_BLACKLIST_DELETE", req, res, {{"id", req.matches[1].str()}});
         });
 
-        // Phase 2 Workspace Explorer & Multi-User Editor (Person A)
+        // Phase 2 & 3 Workspace Explorer, Editor, Graphs & Compiler (Person A)
         server.Get("/api/files/tree", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "FILES_TREE", req, res);
         });
         server.Post("/api/files/create", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "FILES_CREATE", req, res);
+        });
+        server.Delete(R"(/api/files/(\d+))", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "FILES_DELETE", req, res, {{"id", req.matches[1].str()}});
+        });
+        server.Get("/api/deps/blast-radius", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "DEPS_BLAST_RADIUS", req, res);
         });
         server.Get("/api/editor/state", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "EDITOR_STATE", req, res);
@@ -205,6 +211,12 @@ namespace include::core
         });
         server.Post("/api/undo", [&queue](const httplib::Request& req, httplib::Response& res) {
             dispatchToWorker(queue, "EDITOR_UNDO", req, res);
+        });
+        server.Get("/api/autocomplete", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "EDITOR_AUTOCOMPLETE", req, res);
+        });
+        server.Post("/api/compile", [&queue](const httplib::Request& req, httplib::Response& res) {
+            dispatchToWorker(queue, "COMPILER_RUN", req, res);
         });
 
         server.Get("/api/issues", [&queue](const httplib::Request& req, httplib::Response& res) {
